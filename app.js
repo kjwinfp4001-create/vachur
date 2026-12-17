@@ -198,6 +198,25 @@ function drawMouth(ctx, o) {
   ctx.restore();
 }
 
+// 입 벌림 0..1 -> [그림번호, 투명도, 가로배율, 세로배율, 기준점]
+// 0~0.5: 다문 입 -> 조금 벌린 입 (얇게 시작해서 점점 커짐), 0.5~1: 조금 -> 크게 (크기를 이어 주며 겹쳐 바꿈)
+function mouthLayers(mo, boxes) {
+  mo = clamp(mo, 0, 1);
+  const [c, h, o] = boxes;
+  const cw = c[2] - c[0], hw = h[2] - h[0], hh = h[3] - h[1], ow = o[2] - o[0], oh = o[3] - o[1];
+  const ac = [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2 - 1], ah = [(h[0] + h[2]) / 2, h[1]], ao = [(o[0] + o[2]) / 2, o[1]];
+  const lerp = (a, b, t) => a + (b - a) * t;
+  if (mo <= 0.5) {
+    const u = mo / 0.5;
+    return [[0, 1 - sstep(0.05, 0.45, u), 1, 1, [ac[0], c[1]]],
+      [1, sstep(0, 0.18, u), lerp(cw / hw, 1, u), lerp(0.10, 1, u), [lerp(ac[0], ah[0], u), lerp(ac[1], ah[1], u)]]];
+  }
+  const u = (mo - 0.5) / 0.5, rx = ow / hw, ry = oh / hh;
+  const ad = [lerp(ah[0], ao[0], u), lerp(ah[1], ao[1], u)];
+  return [[1, 1 - sstep(0.85, 1, u), lerp(1, rx, u), lerp(1, ry, u), ad],
+    [2, sstep(0.3, 0.7, u), lerp(1 / rx, 1, u), lerp(1 / ry, 1, u), ad]];
+}
+
 function composeFace(p, fs) {
   const c = R.fc, ctx = R.fctx;
   const W = Math.round(FW * fs), H = Math.round(FH * fs);
@@ -250,17 +269,18 @@ function composeFace(p, fs) {
     }
   }
   ctx.drawImage(I.brows, P.brows[0] - FX0, P.brows[1] - FY0 - p.brow * 7);
-  // 입: 그림 3장(다문·조금·크게)을 벌린 정도에 따라 바꿔 그림
-  const mo = clamp(p.mouth, 0, 1);
-  const t1 = sstep(0.12, 0.22, mo), t2 = sstep(0.55, 0.65, mo);
-  const ws = [1 - t1, t1 * (1 - t2), t1 * t2];
-  const [mx, my] = R.meta.mouth_sprites;
-  for (let i = 0; i < 3; i++) {
-    if (ws[i] < 0.003) continue;
-    ctx.globalAlpha = Math.min(1, ws[i]);
-    ctx.drawImage(I['mouth' + i], mx - FX0, my - FY0);
+  // 입: 그림 3장 사이를 크기까지 이어서 부드럽게 (위 입술 기준으로 늘림)
+  const B = R.meta.mouth_boxes, [mx, my] = R.meta.mouth_sprites;
+  for (const [i, a, sx, sy, ad] of mouthLayers(p.mouth, B)) {
+    if (a < 0.003) continue;
+    const b = B[i], ax = (b[0] + b[2]) / 2, ay = b[1];
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, a);
+    ctx.translate(ad[0] - FX0, ad[1] - FY0);
+    ctx.scale(sx, sy);
+    ctx.drawImage(I['mouth' + i], mx - ax, my - ay);
+    ctx.restore();
   }
-  ctx.globalAlpha = 1;
   if (!R.texFace) R.texFace = makeTex(c); else updateTex(R.texFace, c);
 }
 
@@ -403,7 +423,7 @@ class Motion {
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
     if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
     const taus = { yaw: 0.075, pitch: 0.075, head_roll: 0.08, head_x: 0.12, head_y: 0.12, gaze_x: 0.045, gaze_y: 0.06,
-      brow: 0.1, mouth: 0.045, eye_L: 0.025, eye_R: 0.025 };
+      brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025 };
     for (const k in taus) this.ease(k, tgt[k], dt, taus[k]);
     p.body_x = p.head_x * 0.45 + p.yaw * 3;
     p.body_roll = p.head_roll * 0.22 + p.yaw * 0.012;
