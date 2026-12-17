@@ -3,6 +3,7 @@ const CX0 = 100, CY0 = 40, CW = 824, CH = 984;
 const FX0 = 296, FY0 = 410, FW = 438, FH = 320;
 const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
+const NECK_BASE = [512, 790], NECK_TOP = [512, 712], NECK_LEN = 85;    // 목 아래·위 관절
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
   backhair: [507, 450, 250, 300, 20, 7],
   head: [507, 450, 250, 300, 24, 8],
@@ -379,24 +380,24 @@ function render(p, t, bg) {
   const S = [1, 0, 0, 0, sc, 1024 * (1 - sc)];
   const BM = mmul(mtr(p.body_x, 0), mmul(mrot(broll, 512, 1150), S));
   warpAffine(R.mBody, BM); R.mBody.draw(R.tex.body);
-  const nk2 = mapp(BM, NECK[0], NECK[1]);
+  // 관절: 목 아래(어깨) 관절에서 목이 곧게 기울고, 목 위 관절에서 머리가 돎
+  const phi = clamp(0.4 * p.head_roll + 0.5 * p.head_x / NECK_LEN, -0.3, 0.3);
+  const MN = mmul(BM, mrot(phi, NECK_BASE[0], NECK_BASE[1]));       // 목(곧은 막대)의 변환
+  const ntp = mapp(MN, NECK_TOP[0], NECK_TOP[1]);                    // 목 위 관절의 새 위치
   const st = {
-    pivot: NECK,
-    t: [nk2[0] - NECK[0] + p.head_x + p.yaw * 5, nk2[1] - NECK[1] + p.head_y + p.pitch * 5],
+    pivot: NECK_TOP,
+    t: [ntp[0] - NECK_TOP[0] + p.yaw * 3, ntp[1] - NECK_TOP[1] + p.pitch * 5 + p.head_y * 0.3],
     roll: p.head_roll + broll, yaw: p.yaw, pitch: p.pitch,
   };
-  // 목: 윗부분은 머리를, 아랫부분은 몸을 따라가며 휘어짐
+  // 목: 곧게 기울고, 맨 아래 옷깃 근처만 살처럼 살짝 이어짐
   {
-    const [hcx, , hrx, , hax] = HEADL.head;
-    const ca = Math.cos(st.roll), sa = Math.sin(st.roll), q = R.mNeck.q, o = R.mNeck.pos;
+    const q = R.mNeck.q, o = R.mNeck.pos;
     for (let k = 0; k < q.length; k += 2) {
       const qx = q[k], qy = q[k + 1];
       const bx = BM[0] * qx + BM[1] * qy + BM[2], by = BM[3] * qx + BM[4] * qy + BM[5];
-      let fx = 1 - ((qx - hcx) / hrx) ** 2; fx = fx < 0 ? 0 : fx > 1 ? 1 : fx; fx = fx * (2 - fx);
-      const dx = qx + fx * p.yaw * hax - NECK[0], dy = qy - NECK[1];
-      const hx = ca * dx - sa * dy + NECK[0] + st.t[0], hy = sa * dx + ca * dy + NECK[1] + st.t[1];
-      const w = 1 - sstep(705, 795, qy);
-      o[k] = bx + (hx - bx) * w; o[k + 1] = by + (hy - by) * w;
+      const nx = MN[0] * qx + MN[1] * qy + MN[2], ny = MN[3] * qx + MN[4] * qy + MN[5];
+      const w = sstep(800, 772, qy);                                    // 772 위는 곧은 목, 아래는 몸
+      o[k] = bx + (nx - bx) * w; o[k + 1] = by + (ny - by) * w;
     }
     R.mNeck.draw(R.tex.neck);
     warpAffine(R.mCollar, BM); R.mCollar.draw(R.tex.collar);
