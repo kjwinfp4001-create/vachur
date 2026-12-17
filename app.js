@@ -497,7 +497,7 @@ class Motion {
     if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
     if (this.smileLock) tgt.smile_eye = 1;
     const taus = { yaw: 0.075, pitch: 0.075, head_roll: 0.08, head_x: 0.12, head_y: 0.12, gaze_x: 0.045, gaze_y: 0.06,
-      brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.13, m_round: 0.07, m_wide: 0.07 };
+      brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.18, m_round: 0.07, m_wide: 0.07 };
     for (const k in taus) this.ease(k, tgt[k], dt, taus[k]);
     p.body_x = p.head_x * 0.45 + p.yaw * 3;
     p.body_roll = p.head_roll * 0.22 + p.yaw * 0.012;
