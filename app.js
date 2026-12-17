@@ -4,7 +4,7 @@ const FX0 = 296, FY0 = 410, FW = 438, FH = 320;
 const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
-  backhair: [512, 420, 330, 380, -8, -6],
+  backhair: [507, 450, 250, 300, 20, 7],
   head: [507, 450, 250, 300, 24, 8],
   face: [507, 450, 250, 300, 29, 19],
   hair: [518, 360, 330, 400, 33, 14],
@@ -388,7 +388,7 @@ function render(p, t, bg) {
   // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
   warpHead(R.m_backhair, 'backhair', st, (qx, qy) => {
     const wy = sstep(420, 750, qy), [v, sw] = strand(qx, t, 1.0);
-    return [(p.hair_dx * 0.7 * v + sw + rollH * (qy - 300) * 0.35) * wy, p.hair_dy * wy * 0.3];
+    return [(p.hair_dx * 0.35 * v + sw * 0.6 + rollH * (qy - 300) * 0.35) * wy, p.hair_dy * wy * 0.2];
   });
   R.m_backhair.draw(R.tex.backhair);
   warpHead(R.m_head, 'head', st, (qx, qy) => [0, jaw * sstep(675, 730, qy)]);
