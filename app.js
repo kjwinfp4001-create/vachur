@@ -381,7 +381,8 @@ function render(p, t, bg) {
   const BM = mmul(mtr(p.body_x, 0), mmul(mrot(broll, 512, 1150), S));
   warpAffine(R.mBody, BM); R.mBody.draw(R.tex.body);
   // 관절: 목 아래(어깨) 관절에서 목이 곧게 기울고, 목 위 관절에서 머리가 돎
-  const phi = clamp(0.4 * p.head_roll + 0.5 * p.head_x / NECK_LEN, -0.3, 0.3);
+  // 옆으로 옮기기는 대부분 상체가 기울어서 하고, 목은 나머지만 살짝 기움
+  const phi = clamp(0.35 * p.head_roll + 0.3 * (p.head_x - p.body_x) / NECK_LEN, -0.22, 0.22);
   const MN = mmul(BM, mrot(phi, NECK_BASE[0], NECK_BASE[1]));       // 목(곧은 막대)의 변환
   const ntp = mapp(MN, NECK_TOP[0], NECK_TOP[1]);                    // 목 위 관절의 새 위치
   const st = {
@@ -524,8 +525,8 @@ class Motion {
     const taus = { yaw: 0.075, pitch: 0.075, head_roll: 0.08, head_x: 0.12, head_y: 0.12, gaze_x: 0.045, gaze_y: 0.06,
       brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.18, m_round: 0.07, m_wide: 0.07 };
     for (const k in taus) this.ease(k, tgt[k], dt, taus[k]);
-    p.body_x = p.head_x * 0.45 + p.yaw * 3;
-    p.body_roll = p.head_roll * 0.22 + p.yaw * 0.012;
+    p.body_x = p.head_x * 0.85 + p.yaw * 3;                       // 상체가 같이 옮겨감
+    p.body_roll = p.head_roll * 0.22 + p.yaw * 0.012 + p.head_x * 0.0015;
     p.breath = Math.sin(t * 2 * Math.PI / 3.8);
     const ax = p.head_x + p.yaw * 18 + p.body_x, ay = p.head_y + p.pitch * 9;
     this.spring(this.hair, ax, ay, 85, 8.5, dt);
