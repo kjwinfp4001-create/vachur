@@ -1,6 +1,7 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
 const CX0 = 100, CY0 = 40, CW = 824, CH = 984;
-const FX0 = 296, FY0 = 410, FW = 438, FH = 290;
+const FX0 = 296, FY0 = 410, FW = 438, FH = 320;
+const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
   head: [507, 450, 250, 300, 13, 7],
@@ -129,7 +130,7 @@ const R = {};
 async function loadRig() {
   const meta = await (await fetch('assets/meta.json')).json();
   R.meta = meta;
-  const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static'];
+  const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static', 'mouth0', 'mouth1', 'mouth2'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
   R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
@@ -249,9 +250,17 @@ function composeFace(p, fs) {
     }
   }
   ctx.drawImage(I.brows, P.brows[0] - FX0, P.brows[1] - FY0 - p.brow * 7);
+  // 입: 그림 3장(다문·조금·크게)을 벌린 정도에 따라 바꿔 그림
   const mo = clamp(p.mouth, 0, 1);
-  if (mo < 0.10) ctx.drawImage(I.mouth_line, P.mouth_line[0] - FX0, P.mouth_line[1] - FY0);
-  else drawMouth(ctx, Math.max(1 / 15, Math.min(1, (mo - 0.10) / 0.9)));
+  const t1 = sstep(0.12, 0.22, mo), t2 = sstep(0.55, 0.65, mo);
+  const ws = [1 - t1, t1 * (1 - t2), t1 * t2];
+  const [mx, my] = R.meta.mouth_sprites;
+  for (let i = 0; i < 3; i++) {
+    if (ws[i] < 0.003) continue;
+    ctx.globalAlpha = Math.min(1, ws[i]);
+    ctx.drawImage(I['mouth' + i], mx - FX0, my - FY0);
+  }
+  ctx.globalAlpha = 1;
   if (!R.texFace) R.texFace = makeTex(c); else updateTex(R.texFace, c);
 }
 
@@ -260,6 +269,7 @@ function warpHead(mesh, name, st, extra) {
   const ca = Math.cos(st.roll), sa = Math.sin(st.roll);
   const [px, py] = st.pivot, [tx, ty] = st.t;
   const q = mesh.q, o = mesh.pos;
+  const chin = name === 'head' || name === 'face';
   for (let k = 0; k < q.length; k += 2) {
     const qx = q[k], qy = q[k + 1];
     let f = 1 - ((qx - cx) / rx) ** 2 - ((qy - cy) / ry) ** 2;
@@ -267,6 +277,7 @@ function warpHead(mesh, name, st, extra) {
     f = f * (2 - f);
     let x = qx + f * st.yaw * ax, y = qy + f * st.pitch * ay;
     if (extra) { const e = extra(qx, qy); x += e[0]; y += e[1]; }
+    if (chin && qy > CHIN_Y) y -= CHIN * (qy - CHIN_Y) * sstep(CHIN_Y, CHIN_Y + 40, qy);
     const dx = x - px, dy = y - py;
     o[k] = ca * dx - sa * dy + px + tx;
     o[k + 1] = sa * dx + ca * dy + py + ty;
