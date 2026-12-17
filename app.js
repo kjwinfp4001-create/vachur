@@ -1,0 +1,716 @@
+// 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
+const CX0 = 100, CY0 = 40, CW = 824, CH = 984;
+const FX0 = 296, FY0 = 410, FW = 438, FH = 290;
+const NECK = [512, 735];
+const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
+  head: [507, 450, 250, 300, 13, 7],
+  face: [512, 520, 245, 270, 30, 17],
+  hair: [518, 360, 360, 400, 34, 13],
+  headband: [515, 330, 360, 380, 22, 5],
+};
+const MODEL_URLS = ['./face_landmarker.task',
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'];
+const SAMPLE_URL = 'https://storage.googleapis.com/mediapipe-assets/business-person.png';
+const BGS = [['초록', [0, 1, 0, 1]], ['파랑', [0, 0, 1, 1]], ['흰색', [1, 1, 1, 1]], ['투명', [0, 0, 0, 0]]];
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const sstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const statusEl = $('status');
+let statusMsg = '';
+function setStatus(m) { statusMsg = m; statusEl.textContent = m; }
+
+// ------------------------------------------------------------ 이미지 불러오기
+function loadImg(src, cors) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    if (cors) im.crossOrigin = 'anonymous';
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error('그림 불러오기 실패: ' + src));
+    im.src = src;
+  });
+}
+
+// ------------------------------------------------------------ WebGL
+const canvas = $('view');
+const glOpts = { premultipliedAlpha: true, alpha: true, antialias: true, preserveDrawingBuffer: true };
+let gl = canvas.getContext('webgl2', glOpts);
+const GL2 = !!gl;
+if (!gl) gl = canvas.getContext('webgl', glOpts) || canvas.getContext('experimental-webgl', glOpts);
+if (!gl) setStatus('이 브라우저는 WebGL 을 못 써요 (크롬 최신 버전 권장)');
+
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
+attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv; uniform vec4 u_view;
+void main(){ vec2 n=(a_pos-u_view.xy)/u_view.zw; gl_Position=vec4(n.x*2.0-1.0,1.0-n.y*2.0,0.0,1.0); v_uv=a_uv; }`));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
+precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex;
+void main(){ gl_FragColor=texture2D(u_tex,v_uv); }`));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+const aPos = gl.getAttribLocation(prog, 'a_pos');
+const aUV = gl.getAttribLocation(prog, 'a_uv');
+gl.uniform4f(gl.getUniformLocation(prog, 'u_view'), CX0, CY0, CW, CH);
+gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
+gl.enable(gl.BLEND);
+gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+function makeTex(src) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  if (GL2) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
+  else gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  return t;
+}
+function updateTex(t, src) {
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  if (GL2) gl.generateMipmap(gl.TEXTURE_2D);
+}
+
+class Mesh {
+  // rows/cols: 격자 꼭짓점 수. ys/vs 를 따로 주면 그 줄 위치·텍스처 좌표 사용
+  constructor(x, y, w, h, nx, ny, rowY = null, rowV = null) {
+    this.nx = nx; this.ny = ny;
+    this.q = new Float32Array(nx * ny * 2);
+    this.pos = new Float32Array(nx * ny * 2);
+    const uv = new Float32Array(nx * ny * 2);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const k = (j * nx + i) * 2;
+      const u = i / (nx - 1), v = rowV ? rowV[j] : j / (ny - 1);
+      this.q[k] = x + w * u; this.q[k + 1] = rowY ? rowY[j] : y + h * v;
+      uv[k] = u; uv[k + 1] = v;
+    }
+    const idx = [];
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+    this.n = idx.length;
+    this.ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+    this.ub = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.ub);
+    gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+    this.pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.pb);
+    gl.bufferData(gl.ARRAY_BUFFER, this.pos.byteLength, gl.DYNAMIC_DRAW);
+  }
+  draw(tex) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.pb);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.pos);
+    gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.ub);
+    gl.enableVertexAttribArray(aUV); gl.vertexAttribPointer(aUV, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ib);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.drawElements(gl.TRIANGLES, this.n, gl.UNSIGNED_SHORT, 0);
+  }
+}
+
+// 2x3 행렬 [a,b,c,d,e,f] : x'=a x+b y+c, y'=d x+e y+f
+const mmul = (A, B) => [A[0] * B[0] + A[1] * B[3], A[0] * B[1] + A[1] * B[4], A[0] * B[2] + A[1] * B[5] + A[2],
+  A[3] * B[0] + A[4] * B[3], A[3] * B[1] + A[4] * B[4], A[3] * B[2] + A[4] * B[5] + A[5]];
+const mrot = (a, px, py) => { const c = Math.cos(a), s = Math.sin(a); return [c, -s, px - c * px + s * py, s, c, py - s * px - c * py]; };
+const mtr = (x, y) => [1, 0, x, 0, 1, y];
+const mapp = (M, x, y) => [M[0] * x + M[1] * y + M[2], M[3] * x + M[4] * y + M[5]];
+
+// ------------------------------------------------------------ 리그
+const R = {};
+async function loadRig() {
+  const meta = await (await fetch('assets/meta.json')).json();
+  R.meta = meta;
+  const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static'];
+  for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash']) names.push(`eye${s}_${k}`);
+  const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
+  R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
+  const P = meta.parts;
+  R.tex = {};
+  for (const n of ['body', 'head', 'hair', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
+  // 몸: 아래로 80px 늘려서 기울여도 바닥이 안 비게
+  {
+    const [x, y, w, h] = P.body;
+    R.mBody = new Mesh(x, y, w, h, 2, 3, [y, y + h, y + h + 80], [0, 1, 1]);
+  }
+  for (const n of ['head', 'hair', 'headband']) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, 28, 28); }
+  { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 2, 2); }
+  R.mFace = new Mesh(FX0, FY0, FW, FH, 24, 18);
+  // 얼굴 합성용 캔버스
+  R.fc = document.createElement('canvas');
+  R.fctx = R.fc.getContext('2d');
+  R.fs = 0;
+  R.texFace = null;
+  // 눈 정보 (열마다 위·아래 경계, 감을 때 이동량)
+  R.eyes = {};
+  for (const s of ['L', 'R']) {
+    const e = meta.eyes[s];
+    const top = e.top.slice(), bot = e.bot.slice();
+    for (let x = 0; x < e.w; x++) {
+      if (x < e.xl) { top[x] = e.top[e.xl]; bot[x] = e.bot[e.xl]; }
+      if (x > e.xr) { top[x] = e.top[e.xr]; bot[x] = e.bot[e.xr]; }
+    }
+    R.eyes[s] = { ...e, top, bot, ox: e.x - FX0, oy: e.y - FY0 };
+  }
+  const m = meta.mouth;
+  R.mouth = { cx: m.cx - FX0, ty: m.top - FY0 + 1, w: m.w };
+}
+
+function drawMouth(ctx, o) {
+  const { cx, ty } = R.mouth;
+  const w = R.mouth.w * (0.62 + 0.30 * o);
+  const h = 3 + 30 * o;
+  const n = 40, top = [], bot = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, x = cx + (t - 0.5) * w;
+    const yt = ty + (1 - (2 * t - 1) ** 2) * 2.2 * (1 - 0.4 * o);
+    const yb = ty + Math.pow(Math.sin(Math.PI * t), 0.9) * h;
+    top.push([x, yt]); bot.push([x, Math.max(yb, yt)]);
+  }
+  const path = new Path2D();
+  path.moveTo(top[0][0], top[0][1]);
+  for (const p of top) path.lineTo(p[0], p[1]);
+  for (let i = bot.length - 1; i >= 0; i--) path.lineTo(bot[i][0], bot[i][1]);
+  path.closePath();
+  ctx.save();
+  ctx.fillStyle = 'rgb(120,38,58)'; ctx.fill(path);
+  ctx.clip(path);
+  ctx.fillStyle = 'rgb(236,120,132)';
+  ctx.beginPath(); ctx.ellipse(cx, ty + h * 0.98, w * 0.34, Math.max(h * 0.38, 0.5), 0, 0, Math.PI * 2); ctx.fill();
+  if (o > 0.35) {
+    ctx.globalAlpha = Math.min(1, (o - 0.35) * 4);
+    ctx.fillStyle = 'rgb(255,250,250)';
+    ctx.beginPath(); ctx.ellipse(cx, ty, w * 0.30, h * 0.16, 0, 0, Math.PI); ctx.fill();
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.globalAlpha = 0.9; ctx.strokeStyle = 'rgb(92,30,48)'; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+  ctx.stroke(path);
+  ctx.restore();
+}
+
+function composeFace(p, fs) {
+  const c = R.fc, ctx = R.fctx;
+  const W = Math.round(FW * fs), H = Math.round(FH * fs);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(fs, 0, 0, fs, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  const I = R.img;
+  for (const s of ['L', 'R']) {
+    const e = R.eyes[s];
+    const cl = 1 - clamp(p['eye_' + s], 0, 1);
+    const lid = (x) => e.top[x] + cl * e.D[x] + cl * 2.5;
+    // 흰자 (위 눈꺼풀 아래만)
+    ctx.save();
+    ctx.translate(e.ox, e.oy);
+    let path = new Path2D();
+    path.moveTo(0, e.h);
+    for (let x = 0; x < e.w; x++) path.lineTo(x + 0.5, lid(x));
+    path.lineTo(e.w, e.h); path.closePath();
+    ctx.clip(path);
+    ctx.drawImage(I[`eye${s}_white`], 0, 0);
+    ctx.restore();
+    // 홍채 (눈 안쪽만)
+    ctx.save();
+    ctx.translate(e.ox, e.oy);
+    path = new Path2D();
+    const x0 = Math.max(0, e.xl - 1), x1 = Math.min(e.w - 1, e.xr + 1);
+    path.moveTo(x0, lid(x0));
+    for (let x = x0; x <= x1; x++) path.lineTo(x + 0.5, lid(x));
+    for (let x = x1; x >= x0; x--) path.lineTo(x + 0.5, e.bot[x] + 0.5);
+    path.closePath();
+    ctx.clip(path);
+    ctx.drawImage(I[`eye${s}_iris`], p.gaze_x * 11, p.gaze_y * 5);
+    ctx.restore();
+  }
+  const P = R.meta.parts;
+  ctx.drawImage(I.face_static, P.face_static[0] - FX0, P.face_static[1] - FY0);
+  for (const s of ['L', 'R']) {
+    const e = R.eyes[s];
+    const cl = 1 - clamp(p['eye_' + s], 0, 1);
+    const im = I[`eye${s}_lash`];
+    if (cl < 0.003) ctx.drawImage(im, e.ox, e.oy);
+    else {
+      const st = 2;
+      for (let x = 0; x < e.w; x += st) {
+        const dy = cl * e.D[Math.min(x + 1, e.w - 1)];
+        ctx.drawImage(im, x, 0, st, e.h, e.ox + x, e.oy + dy, st, e.h);
+      }
+    }
+  }
+  ctx.drawImage(I.brows, P.brows[0] - FX0, P.brows[1] - FY0 - p.brow * 7);
+  const mo = clamp(p.mouth, 0, 1);
+  if (mo < 0.10) ctx.drawImage(I.mouth_line, P.mouth_line[0] - FX0, P.mouth_line[1] - FY0);
+  else drawMouth(ctx, Math.max(1 / 15, Math.min(1, (mo - 0.10) / 0.9)));
+  if (!R.texFace) R.texFace = makeTex(c); else updateTex(R.texFace, c);
+}
+
+function warpHead(mesh, name, st, extra) {
+  const [cx, cy, rx, ry, ax, ay] = HEADL[name];
+  const ca = Math.cos(st.roll), sa = Math.sin(st.roll);
+  const [px, py] = st.pivot, [tx, ty] = st.t;
+  const q = mesh.q, o = mesh.pos;
+  for (let k = 0; k < q.length; k += 2) {
+    const qx = q[k], qy = q[k + 1];
+    let f = 1 - ((qx - cx) / rx) ** 2 - ((qy - cy) / ry) ** 2;
+    f = f < 0 ? 0 : f > 1 ? 1 : f;
+    f = f * (2 - f);
+    let x = qx + f * st.yaw * ax, y = qy + f * st.pitch * ay;
+    if (extra) { const e = extra(qx, qy); x += e[0]; y += e[1]; }
+    const dx = x - px, dy = y - py;
+    o[k] = ca * dx - sa * dy + px + tx;
+    o[k + 1] = sa * dx + ca * dy + py + ty;
+  }
+}
+function warpAffine(mesh, M) {
+  const q = mesh.q, o = mesh.pos;
+  for (let k = 0; k < q.length; k += 2) {
+    o[k] = M[0] * q[k] + M[1] * q[k + 1] + M[2];
+    o[k + 1] = M[3] * q[k] + M[4] * q[k + 1] + M[5];
+  }
+}
+
+function render(p, t, bg) {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(bg[0], bg[1], bg[2], bg[3]);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  // 몸
+  const broll = p.body_roll;
+  const sc = 1 + 0.0045 * p.breath;
+  const S = [1, 0, 0, 0, sc, 1024 * (1 - sc)];
+  const BM = mmul(mtr(p.body_x, 0), mmul(mrot(broll, 512, 1150), S));
+  warpAffine(R.mBody, BM); R.mBody.draw(R.tex.body);
+  const nk2 = mapp(BM, NECK[0], NECK[1]);
+  const st = {
+    pivot: NECK,
+    t: [nk2[0] - NECK[0] + p.head_x + p.yaw * 9, nk2[1] - NECK[1] + p.head_y + p.pitch * 5],
+    roll: p.head_roll + broll, yaw: p.yaw, pitch: p.pitch,
+  };
+  warpHead(R.m_head, 'head', st); R.m_head.draw(R.tex.head);
+  const fs = clamp(view.s * view.dpr, 1, 2);
+  composeFace(p, fs);
+  warpHead(R.mFace, 'face', st); R.mFace.draw(R.texFace);
+  const rollH = p.head_roll + broll;
+  const sway = Math.sin(t * 1.25) * 1.3;
+  warpHead(R.m_hair, 'hair', st, (qx, qy) => {
+    const wy = sstep(260, 650, qy);
+    return [(p.hair_dx + sway + rollH * (qy - 250) * 0.30) * wy, p.hair_dy * wy * 0.4];
+  });
+  R.m_hair.draw(R.tex.hair);
+  const rsway = Math.sin(t * 1.7 + 1.0) * 2.0;
+  warpHead(R.m_headband, 'headband', st, (qx, qy) => {
+    const w = sstep(300, 630, qy) * sstep(735, 790, qx);
+    return [(p.rib_dx + rsway + rollH * (qy - 300) * 0.45) * w, p.rib_dy * w * 0.4];
+  });
+  R.m_headband.draw(R.tex.headband);
+  // 새
+  const [bx, by, bw, bh] = R.meta.parts.bird;
+  const fx = bx + bw * 0.48, fy = by + bh * 0.92, sq = p.bird_sq;
+  const S2 = [1 + sq * 0.5, 0, -fx * sq * 0.5, 0, 1 - sq, fy * sq];
+  const M2 = mmul(BM, mmul(mtr(0, -p.bird_hop), mmul(mrot(p.bird_rot, fx, fy), S2)));
+  warpAffine(R.mBird, M2); R.mBird.draw(R.tex.bird);
+}
+
+// ------------------------------------------------------------ 움직임
+function restParams() {
+  return { yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
+    eye_L: 1, eye_R: 1, gaze_x: 0, gaze_y: 0, brow: 0, mouth: 0,
+    hair_dx: 0, hair_dy: 0, rib_dx: 0, rib_dy: 0, bird_hop: 0, bird_sq: 0, bird_rot: 0 };
+}
+const NKEYS = ['yaw', 'pitch', 'roll', 'cx', 'cy', 'gx', 'gy', 'brow'];
+class Motion {
+  constructor() {
+    this.p = restParams(); this.neutral = null; this.calib = [];
+    this.idleGaze = [0, 0]; this.nextGaze = 0; this.nextBlink = 2; this.blinkT = -1;
+    this.hair = [0, 0, 0, 0]; this.rib = [0, 0, 0, 0];
+    this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
+  }
+  recalibrate() { this.neutral = null; this.calib = []; }
+  ease(k, target, dt, tau) { this.p[k] += (target - this.p[k]) * (1 - Math.exp(-dt / Math.max(tau, 1e-4))); }
+  spring(s, ax, ay, k, c, dt) {
+    for (let i = 0; i < 2; i++) {
+      const h = dt / 2;
+      s[2] += (k * (ax - s[0]) - c * s[2]) * h; s[3] += (k * (ay - s[1]) - c * s[3]) * h;
+      s[0] += s[2] * h; s[1] += s[3] * h;
+    }
+  }
+  update(raw, have, now, t, dt, mirror) {
+    const p = this.p;
+    if (now > this.nextGaze) {
+      this.idleGaze = Math.random() < 0.35 ? [0, 0] : [Math.random() * 1.1 - 0.55, Math.random() * 0.65 - 0.35];
+      this.nextGaze = now + 1.0 + Math.random() * 2.2;
+    }
+    const idle = { yaw: 0.13 * Math.sin(t * 0.45) + 0.05 * Math.sin(t * 1.1), pitch: 0.07 * Math.sin(t * 0.33 + 1),
+      head_roll: 0.035 * Math.sin(t * 0.27 + 0.5), head_x: 4 * Math.sin(t * 0.21), head_y: 0,
+      gaze_x: this.idleGaze[0], gaze_y: this.idleGaze[1], brow: 0, mouth: 0 };
+    if (now > this.nextBlink && this.blinkT < 0) this.blinkT = now;
+    let bo = 1;
+    if (this.blinkT >= 0) {
+      const e = now - this.blinkT;
+      if (e < 0.07) bo = 1 - e / 0.07; else if (e < 0.11) bo = 0; else if (e < 0.24) bo = (e - 0.11) / 0.13;
+      else { this.blinkT = -1; this.nextBlink = now + 1.8 + Math.random() * 3.7; if (Math.random() < 0.15) this.nextBlink = now + 0.25; }
+    }
+    idle.eye_L = idle.eye_R = bo;
+    const sg = mirror ? 1 : -1;
+    let cam = null;
+    if (have) {
+      if (!this.neutral) {
+        this.calib.push(raw);
+        if (this.calib.length >= 20) {
+          this.neutral = {};
+          for (const k of NKEYS) { const a = this.calib.map((c) => c[k]).sort((x, y) => x - y); this.neutral[k] = a[a.length >> 1]; }
+        }
+      }
+      const n = this.neutral || raw;
+      let oL = 1 - sstep(0.30, 0.66, raw.blinkL), oR = 1 - sstep(0.30, 0.66, raw.blinkR);
+      if (!mirror) [oL, oR] = [oR, oL];
+      cam = {
+        yaw: clamp((raw.yaw - n.yaw) / 0.5, -1.2, 1.2) * sg,
+        pitch: clamp((raw.pitch - n.pitch) / 0.16, -1.2, 1.2),
+        head_roll: clamp(raw.roll - n.roll, -0.3, 0.3) * 0.85 * sg,
+        head_x: clamp((raw.cx - n.cx) * 170, -32, 32) * sg,
+        head_y: clamp((raw.cy - n.cy) * 110, -22, 22),
+        gaze_x: clamp((raw.gx - n.gx) / 0.30, -1, 1) * sg,
+        gaze_y: clamp((raw.gy - n.gy) * 2.2, -1, 1),
+        brow: clamp((raw.brow - n.brow) * 2.2, -0.6, 1),
+        mouth: Math.max(sstep(0.04, 0.42, raw.jaw), sstep(0.012, 0.11, raw.mg)),
+        eye_L: oL, eye_R: oR,
+      };
+    }
+    this.trackW += ((have ? 1 : 0) - this.trackW) * (1 - Math.exp(-dt / (have ? 0.25 : 0.8)));
+    const w = this.trackW, tgt = {};
+    for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
+    if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
+    const taus = { yaw: 0.075, pitch: 0.075, head_roll: 0.08, head_x: 0.12, head_y: 0.12, gaze_x: 0.045, gaze_y: 0.06,
+      brow: 0.1, mouth: 0.045, eye_L: 0.025, eye_R: 0.025 };
+    for (const k in taus) this.ease(k, tgt[k], dt, taus[k]);
+    p.body_x = p.head_x * 0.45 + p.yaw * 3;
+    p.body_roll = p.head_roll * 0.22 + p.yaw * 0.012;
+    p.breath = Math.sin(t * 2 * Math.PI / 3.8);
+    const ax = p.head_x + p.yaw * 18 + p.body_x, ay = p.head_y + p.pitch * 9;
+    this.spring(this.hair, ax, ay, 85, 8.5, dt);
+    this.spring(this.rib, ax, ay, 42, 3.6, dt);
+    p.hair_dx = clamp((this.hair[0] - ax) * 1.3, -26, 26);
+    p.hair_dy = clamp((this.hair[1] - ay) * 1.0, -15, 15);
+    p.rib_dx = clamp((this.rib[0] - ax) * 1.7, -38, 38);
+    p.rib_dy = clamp((this.rib[1] - ay) * 1.2, -20, 20);
+    let hop = 0, sq = 0, rot = 0;
+    if (this.birdT < 0 && now > this.birdNext) {
+      this.birdT = now; this.birdHops = Math.random() < 0.35 ? 2 : 1; this.birdDir = Math.random() < 0.5 ? -1 : 1;
+    }
+    if (this.birdT >= 0) {
+      const e = now - this.birdT;
+      if (e < 0.10) sq = 0.10 * Math.sin(e / 0.10 * Math.PI / 2);
+      else if (e < 0.48) { const ph = (e - 0.10) / 0.38; hop = 15 * Math.sin(ph * Math.PI); sq = -0.07 * Math.sin(ph * Math.PI); rot = 0.10 * this.birdDir * Math.sin(ph * Math.PI); }
+      else if (e < 0.66) { const ph = (e - 0.48) / 0.18; sq = 0.11 * Math.sin(ph * Math.PI) * (1 - ph * 0.3); }
+      else { this.birdHops--; if (this.birdHops > 0) this.birdT = now; else { this.birdT = -1; this.birdNext = now + 3.5 + Math.random() * 5; } }
+    }
+    p.bird_hop = hop + 1.2 * Math.sin(t * 2 * Math.PI / 3.8 + 0.4);
+    p.bird_sq = sq;
+    p.bird_rot = rot - clamp(this.hair[2] * 0.002, -0.08, 0.08);
+  }
+}
+
+// ------------------------------------------------------------ 얼굴 특징 (거울 좌표)
+const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function features(P, bs) {
+  const a = P[234], b = P[454];
+  const [left, right] = a[0] < b[0] ? [a, b] : [b, a];
+  const fw = Math.max(right[0] - left[0], 1), midx = (left[0] + right[0]) / 2;
+  const nose = P[1];
+  const yaw = (nose[0] - midx) / (fw / 2);
+  const [eL, eR] = P[33][0] < P[263][0] ? [P[33], P[263]] : [P[263], P[33]];
+  const eyeY = (eL[1] + eR[1]) / 2;
+  const chin = P[152], top = P[10];
+  const pitch = (nose[1] - eyeY) / Math.max(chin[1] - eyeY, 1);
+  const roll = Math.atan2(eR[1] - eL[1], eR[0] - eL[0]);
+  const eyes = [];
+  for (const [c1, c2, u, d] of [[33, 133, 159, 145], [263, 362, 386, 374]]) {
+    const C1 = P[c1], C2 = P[c2];
+    const ew = Math.max(d2(C1, C2), 1e-3);
+    const ear = d2(P[u], P[d]) / ew;
+    const cen = [(C1[0] + C2[0]) / 2, (C1[1] + C2[1]) / 2];
+    const ir = d2(P[468], cen) < d2(P[473], cen) ? P[468] : P[473];
+    eyes.push([cen[0], ear, (ir[0] - cen[0]) / (ew / 2)]);
+  }
+  eyes.sort((x, y) => x[0] - y[0]);
+  const b1 = bs.eyeBlinkLeft || 0, b2 = bs.eyeBlinkRight || 0;
+  const lo = Math.min(b1, b2), hi = Math.max(b1, b2);
+  let bL, bR;
+  if (hi - lo < 0.25) bL = bR = (b1 + b2) / 2;
+  else if (eyes[0][1] < eyes[1][1]) { bL = hi; bR = lo; } else { bL = lo; bR = hi; }
+  return {
+    yaw, pitch, roll, cx: midx / P.W - 0.5, cy: ((top[1] + chin[1]) / 2) / P.H - 0.5,
+    blinkL: bL, blinkR: bR, gx: (eyes[0][2] + eyes[1][2]) / 2,
+    gy: ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) / 2 - ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) / 2,
+    jaw: bs.jawOpen || 0, mg: d2(P[13], P[14]) / Math.max(d2(P[10], P[152]), 1),
+    brow: (bs.browInnerUp || 0) * 0.6 + ((bs.browOuterUpLeft || 0) + (bs.browOuterUpRight || 0)) / 2 * 0.4
+      - ((bs.browDownLeft || 0) + (bs.browDownRight || 0)) / 2 * 0.6,
+  };
+}
+
+// ------------------------------------------------------------ 추적기
+let landmarker = null, lmLoading = null, delegateUsed = '';
+async function getLandmarker() {
+  if (landmarker) return landmarker;
+  if (lmLoading) return lmLoading;
+  lmLoading = (async () => {
+    setStatus('얼굴 추적 불러오는 중… (처음엔 몇 초 걸려요)');
+    const { FaceLandmarker, FilesetResolver } = await import('./mp/vision_bundle.mjs');
+    const fileset = await FilesetResolver.forVisionTasks(new URL('./mp/wasm', location.href).href.replace(/\/$/, ''));
+    let lastErr = null;
+    for (const url of MODEL_URLS) {
+      let buf;
+      try {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        buf = new Uint8Array(await r.arrayBuffer());
+      } catch (e) { lastErr = e; continue; }
+      for (const delegate of ['GPU', 'CPU']) {
+        try {
+          landmarker = await FaceLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetBuffer: buf, delegate },
+            runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true,
+            minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+          });
+          delegateUsed = delegate;
+          return landmarker;
+        } catch (e) { lastErr = e; }
+      }
+    }
+    throw lastErr || new Error('모델 불러오기 실패');
+  })();
+  try { return await lmLoading; } finally { lmLoading = null; }
+}
+
+// 입력: camera / sample / file / demo / none
+const src = { kind: 'none', el: null, simCanvas: document.createElement('canvas'), lastVideoTime: -1, stream: null };
+src.simCanvas.width = 640; src.simCanvas.height = 480;
+const video = $('video');
+let latest = null, latestT = 0, trackFps = 0, nDet = 0, tDet = performance.now(), lastDetect = 0, noFaceSince = 0;
+let lastPts = null;
+
+function stopSource() {
+  if (src.stream) { src.stream.getTracks().forEach((t) => t.stop()); src.stream = null; }
+  video.pause(); video.removeAttribute('src'); video.srcObject = null;
+  src.kind = 'none'; src.el = null; latest = null;
+  for (const id of ['bCam', 'bSample', 'bFile', 'bDemo']) $(id).classList.remove('on');
+}
+
+async function startCamera() {
+  stopSource();
+  if (!window.isSecureContext) { setStatus('카메라는 https 주소에서만 돼요'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus('이 브라우저는 카메라를 못 써요'); return; }
+  setStatus('카메라 여는 중… (허용 눌러 주세요)');
+  try {
+    src.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+  } catch (e) {
+    const n = e && e.name;
+    setStatus(n === 'NotAllowedError' ? '카메라 권한이 거부됐어요 — 주소창 왼쪽 자물쇠 눌러서 카메라 허용'
+      : n === 'NotFoundError' ? '카메라를 못 찾았어요 (카메라가 연결돼 있는지 확인)'
+      : n === 'NotReadableError' ? '다른 앱(줌·OBS 등)이 카메라를 쓰는 중이에요 — 끄고 다시'
+      : '카메라 오류: ' + (n || e));
+    return;
+  }
+  video.srcObject = src.stream;
+  try { await video.play(); } catch (e) {}
+  src.kind = 'camera'; src.el = video; src.lastVideoTime = -1;
+  $('bCam').classList.add('on');
+  motion.recalibrate();
+  getLandmarker().catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+}
+
+async function startImage(url, cors, label) {
+  stopSource();
+  setStatus(label + ' 불러오는 중…');
+  try { src.img = await loadImg(url, cors); }
+  catch (e) { setStatus('사진을 못 불러왔어요 — "사진·영상 넣기"로 내 사진을 넣어 보세요'); return; }
+  src.kind = 'image'; src.el = src.simCanvas; src.t0 = performance.now();
+  motion.recalibrate();
+  getLandmarker().catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+}
+async function startVideoFile(url) {
+  stopSource();
+  video.src = url; video.loop = true;
+  try { await video.play(); } catch (e) {}
+  src.kind = 'video'; src.el = video; src.lastVideoTime = -1;
+  motion.recalibrate();
+  getLandmarker().catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+}
+
+function drawSim(now) {
+  // 사진을 카메라처럼: 천천히 기울이고 좌우로 움직임
+  const c = src.simCanvas, ctx = c.getContext('2d');
+  const t = (now - src.t0) / 1000, im = src.img;
+  ctx.fillStyle = '#888'; ctx.fillRect(0, 0, c.width, c.height);
+  const sc = Math.min(c.width / im.width, c.height / im.height) * 0.95;
+  ctx.save();
+  ctx.translate(c.width / 2 + 0.06 * c.width * Math.sin(t * 0.9), c.height / 2 + 0.03 * c.height * Math.sin(t * 0.7));
+  ctx.rotate((8 * Math.sin(t * 1.5)) * Math.PI / 180);
+  ctx.scale(sc, sc);
+  ctx.drawImage(im, -im.width / 2, -im.height / 2);
+  ctx.restore();
+}
+
+function detect(now) {
+  if (!landmarker || !src.el) return;
+  let W, H;
+  if (src.kind === 'image') { drawSim(now); W = src.simCanvas.width; H = src.simCanvas.height; }
+  else {
+    if (video.readyState < 2) return;
+    if (video.currentTime === src.lastVideoTime) return;
+    src.lastVideoTime = video.currentTime;
+    W = video.videoWidth; H = video.videoHeight;
+  }
+  if (now - lastDetect < 28) return;
+  lastDetect = now;
+  let res;
+  try { res = landmarker.detectForVideo(src.el, now); } catch (e) { setStatus('추적 오류: ' + e.message); return; }
+  nDet++;
+  if (now - tDet > 1000) { trackFps = nDet * 1000 / (now - tDet); nDet = 0; tDet = now; }
+  if (res.faceLandmarks && res.faceLandmarks.length) {
+    const L = res.faceLandmarks[0];
+    const P = L.map((q) => [(1 - q.x) * W, q.y * H]);       // 거울로 뒤집기
+    P.W = W; P.H = H;
+    const bs = {};
+    if (res.faceBlendshapes && res.faceBlendshapes.length) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
+    if (P.length >= 478) { latest = features(P, bs); latestT = now; lastPts = P; }
+    noFaceSince = 0;
+  } else {
+    lastPts = null;
+    if (!noFaceSince) noFaceSince = now;
+  }
+}
+
+// ------------------------------------------------------------ 데모 (가짜 추적값)
+function demoRaw(t) {
+  t = t % 12;
+  let yaw = 0, pitch = 0, roll = 0, jaw = 0, bl = 0, br = 0, gx = 0, gy = 0;
+  if (t >= 1 && t < 4) { yaw = 0.45 * Math.sin((t - 1) * 2.1); gx = 0.12 * Math.sin((t - 1) * 2.1); }
+  if (t >= 4 && t < 6) { pitch = 0.12 * Math.sin((t - 4) * 4); roll = 0.22 * Math.sin((t - 4) * 1.6); }
+  if (t >= 6 && t < 8.5) jaw = Math.max(0, Math.sin((t - 6) * 11)) * 0.5 * (0.6 + 0.4 * Math.sin(t * 3));
+  if (t >= 8.5 && t < 9.5) bl = (t > 8.7 && t < 9.2) ? 1 : 0;
+  if (t >= 9.5 && t < 10.5) bl = br = (t > 9.7 && t < 10.2) ? 1 : 0;
+  if (t >= 10.5) { gx = 0.25 * Math.sin((t - 10.5) * 4); gy = 0.3 * Math.sin((t - 10.5) * 2); }
+  return { yaw, pitch: 0.45 + pitch, roll, cx: 0.04 * Math.sin(t * 0.7), cy: 0, blinkL: bl, blinkR: br, gx, gy: 0.05 + gy,
+    jaw, mg: 0, brow: 0.1 + (jaw > 0.3 ? 0.1 : 0) };
+}
+
+// ------------------------------------------------------------ 화면 맞춤
+const view = { s: 1, dpr: 1 };
+const stage = $('stage'), bar = $('bar');
+function layout() {
+  const hide = document.body.classList.contains('hide-ui');
+  const top = hide ? 0 : bar.offsetHeight;
+  const bottom = hide ? 0 : statusEl.offsetHeight + 16;
+  stage.style.top = top + 'px'; stage.style.bottom = bottom + 'px';
+  const aw = window.innerWidth, ah = window.innerHeight - top - bottom;
+  const s = Math.min(aw / CW, ah / CH);
+  const cssW = Math.floor(CW * s), cssH = Math.floor(CH * s);
+  view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  view.s = s;
+  canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
+  canvas.width = Math.round(cssW * view.dpr); canvas.height = Math.round(cssH * view.dpr);
+  $('preview').style.top = (top + 8) + 'px';
+}
+window.addEventListener('resize', layout);
+
+// ------------------------------------------------------------ 버튼
+const motion = new Motion();
+let mirror = true, bgIdx = 0, showPrev = false;
+$('bCam').onclick = () => (src.kind === 'camera' ? (stopSource(), setStatus('카메라 꺼짐')) : startCamera());
+$('bSample').onclick = () => { startImage(SAMPLE_URL, true, '샘플 얼굴'); $('bSample').classList.add('on'); };
+$('bFile').onclick = () => $('file').click();
+$('file').onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f);
+  if (f.type.startsWith('video')) startVideoFile(url); else startImage(url, false, '사진');
+  $('bFile').classList.add('on');
+  e.target.value = '';
+};
+$('bDemo').onclick = () => { const on = src.kind !== 'demo'; stopSource(); if (on) { src.kind = 'demo'; src.t0 = performance.now(); $('bDemo').classList.add('on'); motion.recalibrate(); } };
+$('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
+$('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
+$('bBg').onclick = () => {
+  bgIdx = (bgIdx + 1) % BGS.length; $('bBg').textContent = '배경: ' + BGS[bgIdx][0];
+  stage.classList.toggle('check', BGS[bgIdx][0] === '투명');
+};
+$('bPrev').onclick = () => { showPrev = !showPrev; $('bPrev').classList.toggle('on', showPrev); $('preview').style.display = showPrev ? 'block' : 'none'; };
+$('bHide').onclick = () => { document.body.classList.add('hide-ui'); layout(); };
+$('showui').onclick = () => { document.body.classList.remove('hide-ui'); layout(); };
+let flashMsg = '', flashUntil = 0;
+function flash(m) { flashMsg = m; flashUntil = performance.now() + 1500; }
+
+function drawPreview() {
+  if (!showPrev) return;
+  const c = $('preview'), ctx = c.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
+  let el = null, W = 0, H = 0;
+  if (src.kind === 'image') { el = src.simCanvas; W = el.width; H = el.height; }
+  else if ((src.kind === 'camera' || src.kind === 'video') && video.readyState >= 2) { el = video; W = video.videoWidth; H = video.videoHeight; }
+  if (!el || !W) { ctx.fillStyle = '#aaa'; ctx.font = '20px sans-serif'; ctx.fillText('입력 없음', 110, 125); return; }
+  const sc = Math.min(c.width / W, c.height / H), dw = W * sc, dh = H * sc, ox = (c.width - dw) / 2, oy = (c.height - dh) / 2;
+  ctx.save(); ctx.translate(ox + dw, oy); ctx.scale(-1, 1); ctx.drawImage(el, 0, 0, dw, dh); ctx.restore();
+  if (lastPts) {
+    ctx.fillStyle = '#7CFF9A';
+    for (let i = 0; i < lastPts.length; i += 3) ctx.fillRect(ox + lastPts[i][0] * sc - 1, oy + lastPts[i][1] * sc - 1, 2, 2);
+  }
+}
+
+function statusText(now) {
+  if (now < flashUntil) return flashMsg;
+  if (lmLoading) return statusMsg;
+  if (src.kind === 'none') return '대기 중 — 📷 카메라 켜기, 🧪 샘플 얼굴 시험, ▶ 자동 데모 중 하나를 눌러 보세요';
+  if (src.kind === 'demo') return '자동 데모 (고개 돌리기 → 끄덕·갸웃 → 말하기 → 윙크·깜빡 → 눈 굴리기)';
+  if (!landmarker) return statusMsg;
+  const who = { camera: '카메라', image: '사진(시뮬)', video: '영상' }[src.kind];
+  if (latest && now - latestT < 600) return `✅ 추적 중 — ${who} · ${trackFps.toFixed(0)}fps · ${delegateUsed === 'GPU' ? 'GPU' : 'CPU'}`
+    + (motion.neutral ? '' : ' · 정면 맞추는 중…');
+  if (src.kind === 'camera' && video.readyState < 2) return '카메라 화면 기다리는 중…';
+  return `얼굴이 안 보여요 (${who}) — 밝은 곳에서 정면으로`;
+}
+
+// ------------------------------------------------------------ 반복
+let tPrev = performance.now(), t0 = tPrev, lastStatus = '';
+function frame(now) {
+  const dt = Math.min((now - tPrev) / 1000, 0.1); tPrev = now;
+  const t = (now - t0) / 1000;
+  let raw = null, have = false;
+  if (src.kind === 'demo') { raw = demoRaw((now - src.t0) / 1000); have = true; }
+  else {
+    detect(now);
+    if (latest && now - latestT < 600) { raw = latest; have = true; }
+  }
+  motion.update(raw, have, now / 1000, t, dt, mirror);
+  render(motion.p, t, BGS[bgIdx][1]);
+  drawPreview();
+  const s = statusText(now);
+  if (s !== lastStatus) { statusEl.textContent = s; lastStatus = s; }
+  requestAnimationFrame(frame);
+}
+
+// 시험용: 주소 뒤에 ?test=sample / ?test=demo 를 붙이면 바로 시작
+window.__vt = { motion, get latest() { return latest; }, get status() { return statusEl.textContent; }, render, R };
+
+(async () => {
+  try {
+    await loadRig();
+  } catch (e) { setStatus('파츠 불러오기 실패: ' + e.message); return; }
+  layout();
+  setStatus('');
+  requestAnimationFrame(frame);
+  const q = new URLSearchParams(location.search).get('test');
+  if (q === 'sample') $('bSample').click();
+  if (q === 'demo') $('bDemo').click();
+  if (q === 'prev') $('bPrev').click();
+})();
