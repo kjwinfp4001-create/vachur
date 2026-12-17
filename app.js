@@ -132,13 +132,13 @@ async function loadRig() {
   const meta = await (await fetch('assets/meta.json')).json();
   R.meta = meta;
   const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static',
-    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
+    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
   R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
   const P = meta.parts;
   R.tex = {};
-  for (const n of ['body', 'backhair', 'head', 'hair', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
+  for (const n of ['body', 'backhair', 'head', 'hair', 'hair_pin', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
   // 몸: 아래로 80px 늘려서 기울여도 바닥이 안 비게
   {
     const [x, y, w, h] = P.body;
@@ -411,13 +411,14 @@ function render(p, t, bg) {
     const [v, sw] = strand(qx, t, 1.3);
     return [(p.hair_dx * v * cd + sw * cd + rollH * (qy - 250) * 0.30) * wy, p.hair_dy * wy * 0.4 * v];
   });
-  R.m_hair.draw(R.tex.hair);
+  const acc = p.acc || 0;                                     // 0 머리띠, 1 핀, 2 둘 다
+  R.m_hair.draw(acc === 1 || acc === 2 ? R.tex.hair_pin : R.tex.hair);
   const rsway = Math.sin(t * 1.7 + 1.0) * 2.0;
   warpHead(R.m_headband, 'headband', st, (qx, qy) => {
     const w = sstep(300, 630, qy) * sstep(735, 790, qx);
     return [(p.rib_dx + rsway + rollH * (qy - 300) * 0.45) * w, p.rib_dy * w * 0.4];
   });
-  R.m_headband.draw(R.tex.headband);
+  if (acc === 0 || acc === 2) R.m_headband.draw(R.tex.headband);
   // 새
   const [bx, by, bw, bh] = R.meta.parts.bird;
   const fx = bx + bw * 0.48, fy = by + bh * 0.92, sq = p.bird_sq;
@@ -428,7 +429,7 @@ function render(p, t, bg) {
 
 // ------------------------------------------------------------ 움직임
 function restParams() {
-  return { smile_eye: 0, m_round: 0, m_wide: 0, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
+  return { acc: 0, smile_eye: 0, m_round: 0, m_wide: 0, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
     eye_L: 1, eye_R: 1, gaze_x: 0, gaze_y: 0, brow: 0, mouth: 0,
     hair_dx: 0, hair_dy: 0, rib_dx: 0, rib_dy: 0, bird_hop: 0, bird_sq: 0, bird_rot: 0 };
 }
@@ -744,7 +745,8 @@ window.addEventListener('resize', layout);
 
 // ------------------------------------------------------------ 버튼
 const motion = new Motion();
-let mirror = true, bgIdx = 0, showPrev = false;
+let mirror = true, bgIdx = 0, showPrev = false, accIdx = 0;
+const ACCS = ['머리띠', '핀', '둘 다'];
 $('bCam').onclick = () => (src.kind === 'camera' ? (stopSource(), setStatus('카메라 꺼짐')) : startCamera());
 $('bSample').onclick = () => { startImage(SAMPLE_URL, true, '샘플 얼굴'); $('bSample').classList.add('on'); };
 $('bFile').onclick = () => $('file').click();
@@ -763,6 +765,7 @@ $('bBg').onclick = () => {
   bgIdx = (bgIdx + 1) % BGS.length; $('bBg').textContent = '배경: ' + BGS[bgIdx][0];
   stage.classList.toggle('check', BGS[bgIdx][0] === '투명');
 };
+$('bAcc').onclick = () => { accIdx = (accIdx + 1) % 3; $('bAcc').textContent = '🎀 장식: ' + ACCS[accIdx]; };
 $('bPrev').onclick = () => { showPrev = !showPrev; $('bPrev').classList.toggle('on', showPrev); $('preview').style.display = showPrev ? 'block' : 'none'; };
 $('bHide').onclick = () => { document.body.classList.add('hide-ui'); layout(); };
 $('showui').onclick = () => { document.body.classList.remove('hide-ui'); layout(); };
@@ -810,6 +813,7 @@ function frame(now) {
     if (latest && now - latestT < 600) { raw = latest; have = true; }
   }
   motion.update(raw, have, now / 1000, t, dt, mirror);
+  motion.p.acc = accIdx;
   render(motion.p, t, BGS[bgIdx][1]);
   drawPreview();
   const s = statusText(now);
