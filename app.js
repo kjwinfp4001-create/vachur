@@ -4,11 +4,11 @@ const FX0 = 296, FY0 = 410, FW = 438, FH = 320;
 const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
-  backhair: [512, 420, 330, 380, -10, -6],
-  head: [507, 450, 250, 300, 16, 8],
-  face: [512, 520, 245, 270, 38, 19],
-  hair: [518, 360, 360, 400, 40, 14],
-  headband: [515, 330, 360, 380, 26, 6],
+  backhair: [512, 420, 330, 380, -8, -6],
+  head: [507, 450, 250, 300, 24, 8],
+  face: [507, 450, 250, 300, 29, 19],
+  hair: [518, 360, 330, 400, 33, 14],
+  headband: [515, 330, 340, 380, 24, 6],
 };
 const MODEL_URLS = ['./face_landmarker.task',
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'];
@@ -337,10 +337,15 @@ function warpHead(mesh, name, st, extra) {
   const chin = name === 'head' || name === 'face';
   for (let k = 0; k < q.length; k += 2) {
     const qx = q[k], qy = q[k + 1];
+    // 좌우 돌리기: 원기둥처럼 (같은 세로줄은 위아래 상관없이 같이 움직임 -> 턱·볼선도 이목구비와 같이 돎)
+    let fx = 1 - ((qx - cx) / rx) ** 2;
+    fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
+    fx = fx * (2 - fx) * sstep(cy - ry - 40, cy - ry + 90, qy) * (1 - sstep(cy + ry, cy + ry + 70, qy));
+    // 위아래 끄덕: 공처럼
     let f = 1 - ((qx - cx) / rx) ** 2 - ((qy - cy) / ry) ** 2;
     f = f < 0 ? 0 : f > 1 ? 1 : f;
     f = f * (2 - f);
-    let x = qx + f * st.yaw * ax, y = qy + f * st.pitch * ay;
+    let x = qx + fx * st.yaw * ax, y = qy + f * st.pitch * ay;
     if (extra) { const e = extra(qx, qy); x += e[0]; y += e[1]; }
     if (chin && qy > CHIN_Y) y -= CHIN * (qy - CHIN_Y) * sstep(CHIN_Y, CHIN_Y + 40, qy);
     const dx = x - px, dy = y - py;
