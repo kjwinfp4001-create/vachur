@@ -4,10 +4,11 @@ const FX0 = 296, FY0 = 410, FW = 438, FH = 320;
 const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
-  head: [507, 450, 250, 300, 13, 7],
-  face: [512, 520, 245, 270, 30, 17],
-  hair: [518, 360, 360, 400, 34, 13],
-  headband: [515, 330, 360, 380, 22, 5],
+  backhair: [512, 420, 330, 380, -10, -6],
+  head: [507, 450, 250, 300, 16, 8],
+  face: [512, 520, 245, 270, 38, 19],
+  hair: [518, 360, 360, 400, 40, 14],
+  headband: [515, 330, 360, 380, 26, 6],
 };
 const MODEL_URLS = ['./face_landmarker.task',
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'];
@@ -130,24 +131,29 @@ const R = {};
 async function loadRig() {
   const meta = await (await fetch('assets/meta.json')).json();
   R.meta = meta;
-  const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static', 'mouth0', 'mouth1', 'mouth2'];
+  const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static',
+    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
   R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
   const P = meta.parts;
   R.tex = {};
-  for (const n of ['body', 'head', 'hair', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
+  for (const n of ['body', 'backhair', 'head', 'hair', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
   // 몸: 아래로 80px 늘려서 기울여도 바닥이 안 비게
   {
     const [x, y, w, h] = P.body;
     R.mBody = new Mesh(x, y, w, h, 2, 3, [y, y + h, y + h + 80], [0, 1, 1]);
   }
-  for (const n of ['head', 'hair', 'headband']) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, 28, 28); }
+  for (const n of ['backhair', 'head', 'hair', 'headband']) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, 28, 28); }
   { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 2, 2); }
   R.mFace = new Mesh(FX0, FY0, FW, FH, 24, 18);
   // 얼굴 합성용 캔버스
   R.fc = document.createElement('canvas');
   R.fctx = R.fc.getContext('2d');
+  R.mc = document.createElement('canvas');                 // 입 섞기용
+  R.mctx = R.mc.getContext('2d');
+  R.eyeC = {};
+  for (const sd of ['L', 'R']) { const e = meta.eyes[sd]; R.eyeC[sd] = [e.x + e.iris[0], e.y + e.iris[1]]; }
   R.fs = 0;
   R.texFace = null;
   // 눈 정보 (열마다 위·아래 경계, 감을 때 이동량)
@@ -198,23 +204,17 @@ function drawMouth(ctx, o) {
   ctx.restore();
 }
 
-// 입 벌림 0..1 -> [그림번호, 투명도, 가로배율, 세로배율, 기준점]
-// 0~0.5: 다문 입 -> 조금 벌린 입 (얇게 시작해서 점점 커짐), 0.5~1: 조금 -> 크게 (크기를 이어 주며 겹쳐 바꿈)
-function mouthLayers(mo, boxes) {
-  mo = clamp(mo, 0, 1);
-  const [c, h, o] = boxes;
-  const cw = c[2] - c[0], hw = h[2] - h[0], hh = h[3] - h[1], ow = o[2] - o[0], oh = o[3] - o[1];
-  const ac = [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2 - 1], ah = [(h[0] + h[2]) / 2, h[1]], ao = [(o[0] + o[2]) / 2, o[1]];
-  const lerp = (a, b, t) => a + (b - a) * t;
-  if (mo <= 0.5) {
-    const u = mo / 0.5;
-    return [[0, 1 - sstep(0.05, 0.45, u), 1, 1, [ac[0], c[1]]],
-      [1, sstep(0, 0.18, u), lerp(cw / hw, 1, u), lerp(0.10, 1, u), [lerp(ac[0], ah[0], u), lerp(ac[1], ah[1], u)]]];
-  }
-  const u = (mo - 0.5) / 0.5, rx = ow / hw, ry = oh / hh;
-  const ad = [lerp(ah[0], ao[0], u), lerp(ah[1], ao[1], u)];
-  return [[1, 1 - sstep(0.85, 1, u), lerp(1, rx, u), lerp(1, ry, u), ad],
-    [2, sstep(0.3, 0.7, u), lerp(1 / rx, 1, u), lerp(1 / ry, 1, u), ad]];
+// 입 그림 6장 비율: [다문, 조금, 크게, 이, 우, 오]
+function mouthWeights(mo, rnd, wide) {
+  const o = clamp(mo, 0, 1);
+  let wc, wh, wo;
+  if (o <= 0.5) { const u = o / 0.5; wc = 1 - u; wh = u; wo = 0; }
+  else { const u = (o - 0.5) / 0.5; wc = 0; wh = 1 - u; wo = u; }
+  const g = sstep(0.05, 0.25, o);
+  const rr = clamp(rnd, 0, 1) * g;
+  const ii = clamp(wide, 0, 1) * g * (1 - sstep(0.5, 0.8, o)) * (1 - rr);
+  const aa = 1 - rr - ii, uo = sstep(0.2, 0.55, o);
+  return [wc * aa, wh * aa, wo * aa, ii, rr * (1 - uo), rr * uo];
 }
 
 function composeFace(p, fs) {
@@ -225,13 +225,19 @@ function composeFace(p, fs) {
   ctx.clearRect(0, 0, W, H);
   ctx.setTransform(fs, 0, 0, fs, 0, 0);
   ctx.imageSmoothingEnabled = true;
-  const I = R.img;
+  const I = R.img, P = R.meta.parts;
+  const es = clamp(p.smile_eye || 0, 0, 1);
+  const closeBySmile = 1 - sstep(0, 0.5, es);              // 눈웃음이면 원래 눈은 감김
+  const lashA = 1 - sstep(0.38, 0.62, es);                  // 감긴 속눈썹은 눈웃음 눈으로 바뀌며 사라짐
+  const opens = { L: Math.min(clamp(p.eye_L, 0, 1), closeBySmile), R: Math.min(clamp(p.eye_R, 0, 1), closeBySmile) };
   for (const s of ['L', 'R']) {
     const e = R.eyes[s];
-    const cl = 1 - clamp(p['eye_' + s], 0, 1);
+    const cl = 1 - opens[s];
+    const fade = 1 - sstep(0.8, 1, cl);                     // 다 감으면 흰자 가장자리도 안 보이게
+    if (fade < 0.003) continue;
     const lid = (x) => e.top[x] + cl * e.D[x] + cl * 2.5;
-    // 흰자 (위 눈꺼풀 아래만)
     ctx.save();
+    ctx.globalAlpha = fade;
     ctx.translate(e.ox, e.oy);
     let path = new Path2D();
     path.moveTo(0, e.h);
@@ -240,8 +246,8 @@ function composeFace(p, fs) {
     ctx.clip(path);
     ctx.drawImage(I[`eye${s}_white`], 0, 0);
     ctx.restore();
-    // 홍채 (눈 안쪽만)
     ctx.save();
+    ctx.globalAlpha = fade;
     ctx.translate(e.ox, e.oy);
     path = new Path2D();
     const x0 = Math.max(0, e.xl - 1), x1 = Math.min(e.w - 1, e.xr + 1);
@@ -250,35 +256,74 @@ function composeFace(p, fs) {
     for (let x = x1; x >= x0; x--) path.lineTo(x + 0.5, e.bot[x] + 0.5);
     path.closePath();
     ctx.clip(path);
-    ctx.drawImage(I[`eye${s}_iris`], p.gaze_x * 11, p.gaze_y * 5);
+    ctx.drawImage(I[`eye${s}_iris`], p.gaze_x * 11, p.gaze_y * 6.5);
     ctx.restore();
   }
-  const P = R.meta.parts;
   ctx.drawImage(I.face_static, P.face_static[0] - FX0, P.face_static[1] - FY0);
-  for (const s of ['L', 'R']) {
-    const e = R.eyes[s];
-    const cl = 1 - clamp(p['eye_' + s], 0, 1);
-    const im = I[`eye${s}_lash`];
-    if (cl < 0.003) ctx.drawImage(im, e.ox, e.oy);
-    else {
-      const st = 2;
-      for (let x = 0; x < e.w; x += st) {
-        const dy = cl * e.D[Math.min(x + 1, e.w - 1)];
-        ctx.drawImage(im, x, 0, st, e.h, e.ox + x, e.oy + dy, st, e.h);
+  const ab = sstep(0.15, 0.9, es);
+  if (ab > 0.003) { ctx.globalAlpha = ab; ctx.drawImage(I.smile_blush, P.smile_blush[0] - FX0, P.smile_blush[1] - FY0); ctx.globalAlpha = 1; }
+  if (lashA > 0.003) {
+    ctx.globalAlpha = lashA;
+    ctx.drawImage(I.lowerlash, P.lowerlash[0] - FX0, P.lowerlash[1] - FY0);
+    for (const s of ['L', 'R']) {
+      const e = R.eyes[s];
+      const cl = 1 - opens[s];
+      const im = I[`eye${s}_lash`];
+      if (cl < 0.003) ctx.drawImage(im, e.ox, e.oy);
+      else {
+        const st = 2;
+        for (let x = 0; x < e.w; x += st) {
+          const dy = cl * (e.D[Math.min(x + 1, e.w - 1)] + 3);
+          ctx.drawImage(im, x, 0, st, e.h, e.ox + x, e.oy + dy, st, e.h);
+        }
       }
     }
+    ctx.globalAlpha = 1;
   }
-  ctx.drawImage(I.brows, P.brows[0] - FX0, P.brows[1] - FY0 - p.brow * 7);
-  // 입: 그림 3장 사이를 크기까지 이어서 부드럽게 (위 입술 기준으로 늘림)
-  const B = R.meta.mouth_boxes, [mx, my] = R.meta.mouth_sprites;
-  for (const [i, a, sx, sy, ad] of mouthLayers(p.mouth, B)) {
-    if (a < 0.003) continue;
-    const b = B[i], ax = (b[0] + b[2]) / 2, ay = b[1];
+  const aS = sstep(0.3, 0.65, es);
+  if (aS > 0.003) {
+    // 눈웃음 눈: 위아래로 납작했다가 펴지며 나타남 (그림 가운데 기준)
+    const k = sstep(0.3, 0.9, es), sy = 0.4 + 0.6 * k;
+    const [ex, ey, ew, eh] = P.smile_eyes;
+    const cy = ey - FY0 + eh / 2, dy = (1 - k) * 12;
     ctx.save();
-    ctx.globalAlpha = Math.min(1, a);
-    ctx.translate(ad[0] - FX0, ad[1] - FY0);
-    ctx.scale(sx, sy);
-    ctx.drawImage(I['mouth' + i], mx - ax, my - ay);
+    ctx.globalAlpha = aS;
+    ctx.translate(0, cy + dy); ctx.scale(1, sy);
+    ctx.drawImage(I.smile_eyes, ex - FX0, -eh / 2);
+    ctx.restore();
+  }
+  ctx.drawImage(I.brows, P.brows[0] - FX0, P.brows[1] - FY0 - (p.brow + 0.35 * es) * 7);
+  // 입: 그림 6장(다문·조금·크게·이·우·오)을 크기까지 이어 주며 섞기
+  const Wm = mouthWeights(p.mouth, p.m_round || 0, p.m_wide || 0);
+  const B = R.meta.mouth_boxes, [mx, my] = R.meta.mouth_sprites;
+  const tot = Wm.reduce((a, b) => a + b, 0);
+  const tb = [0, 1, 2, 3].map((j) => Wm.reduce((acc, w, k) => acc + w * B[k][j], 0) / tot);
+  const S = 1 - Wm[0];
+  const aLine = 1 - sstep(0.15, 0.6, S);
+  if (aLine > 0.003) { ctx.globalAlpha = aLine; ctx.drawImage(I.mouth0, mx - FX0, my - FY0); ctx.globalAlpha = 1; }
+  if (S > 0.003) {
+    const g = R.mc, gx = R.mctx;
+    const GW = Math.ceil(160 * fs), GH = Math.ceil(110 * fs);
+    if (g.width !== GW || g.height !== GH) { g.width = GW; g.height = GH; }
+    gx.setTransform(1, 0, 0, 1, 0, 0); gx.clearRect(0, 0, GW, GH);
+    const gox = mx - 5, goy = my - 5;                     // 입 작업 상자 (1024 좌표)
+    gx.setTransform(fs, 0, 0, fs, -gox * fs, -goy * fs);
+    const order = [1, 2, 3, 4, 5].filter((k) => Wm[k] > 0.003).sort((a, b) => Wm[b] - Wm[a]);
+    let acc = 0;
+    const tcx = (tb[0] + tb[2]) / 2, tty = tb[1], tw = Math.max(tb[2] - tb[0], 1), th = Math.max(tb[3] - tb[1], 1);
+    for (const k of order) {
+      acc += Wm[k];
+      const b = B[k], sxk = tw / (b[2] - b[0]), syk = th / (b[3] - b[1]);
+      gx.save();
+      gx.globalAlpha = Math.min(1, Wm[k] / acc);
+      gx.translate(tcx, tty); gx.scale(sxk, syk);
+      gx.drawImage(I['mouth' + k], mx - (b[0] + b[2]) / 2, my - b[1]);
+      gx.restore();
+    }
+    ctx.save();
+    ctx.globalAlpha = sstep(0, 0.3, S);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(g, (gox - FX0) * fs, (goy - FY0) * fs);
     ctx.restore();
   }
   if (!R.texFace) R.texFace = makeTex(c); else updateTex(R.texFace, c);
@@ -311,6 +356,12 @@ function warpAffine(mesh, M) {
   }
 }
 
+// 가닥마다 조금씩 다르게 흔들리는 값
+function strand(qx, t, amp) {
+  return [0.65 + 0.35 * Math.sin(qx * 0.045 + 1.3),
+    amp * (Math.sin(t * 1.25 + qx * 0.025) + 0.45 * Math.sin(t * 2.1 + qx * 0.06))];
+}
+
 function render(p, t, bg) {
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(bg[0], bg[1], bg[2], bg[3]);
@@ -324,18 +375,36 @@ function render(p, t, bg) {
   const nk2 = mapp(BM, NECK[0], NECK[1]);
   const st = {
     pivot: NECK,
-    t: [nk2[0] - NECK[0] + p.head_x + p.yaw * 9, nk2[1] - NECK[1] + p.head_y + p.pitch * 5],
+    t: [nk2[0] - NECK[0] + p.head_x + p.yaw * 5, nk2[1] - NECK[1] + p.head_y + p.pitch * 5],
     roll: p.head_roll + broll, yaw: p.yaw, pitch: p.pitch,
   };
-  warpHead(R.m_head, 'head', st); R.m_head.draw(R.tex.head);
+  const rollH = p.head_roll + broll;
+  const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
+  // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
+  warpHead(R.m_backhair, 'backhair', st, (qx, qy) => {
+    const wy = sstep(420, 750, qy), [v, sw] = strand(qx, t, 1.0);
+    return [(p.hair_dx * 0.7 * v + sw + rollH * (qy - 300) * 0.35) * wy, p.hair_dy * wy * 0.3];
+  });
+  R.m_backhair.draw(R.tex.backhair);
+  warpHead(R.m_head, 'head', st, (qx, qy) => [0, jaw * sstep(675, 730, qy)]);
+  R.m_head.draw(R.tex.head);
   const fs = clamp(view.s * view.dpr, 1, 2);
   composeFace(p, fs);
-  warpHead(R.mFace, 'face', st); R.mFace.draw(R.texFace);
-  const rollH = p.head_roll + broll;
-  const sway = Math.sin(t * 1.25) * 1.3;
+  // 얼굴: 먼 쪽 눈 좁히기 + 코 더 움직이기 + 턱
+  const qL = 0.22 * Math.max(0, p.yaw), qR = 0.22 * Math.max(0, -p.yaw), EC = R.eyeC;
+  warpHead(R.mFace, 'face', st, (qx, qy) => {
+    let dx = 0;
+    if (qL > 0) dx -= qL * (qx - EC.L[0]) * Math.exp(-(((qx - EC.L[0]) / 75) ** 2) - (((qy - EC.L[1]) / 60) ** 2));
+    if (qR > 0) dx -= qR * (qx - EC.R[0]) * Math.exp(-(((qx - EC.R[0]) / 75) ** 2) - (((qy - EC.R[1]) / 60) ** 2));
+    dx += p.yaw * 7 * Math.exp(-(((qx - 517) / 45) ** 2) - (((qy - 615) / 40) ** 2));
+    return [dx, jaw * sstep(675, 730, qy)];
+  });
+  R.mFace.draw(R.texFace);
+  // 앞머리 (가닥마다 따로, 눈 위 가운데는 덜 움직이게)
   warpHead(R.m_hair, 'hair', st, (qx, qy) => {
-    const wy = sstep(260, 650, qy);
-    return [(p.hair_dx + sway + rollH * (qy - 250) * 0.30) * wy, p.hair_dy * wy * 0.4];
+    const wy = sstep(260, 650, qy), cd = 0.5 + 0.5 * Math.min(1, Math.abs(qx - 515) / 220);
+    const [v, sw] = strand(qx, t, 1.3);
+    return [(p.hair_dx * v * cd + sw * cd + rollH * (qy - 250) * 0.30) * wy, p.hair_dy * wy * 0.4 * v];
   });
   R.m_hair.draw(R.tex.hair);
   const rsway = Math.sin(t * 1.7 + 1.0) * 2.0;
@@ -354,7 +423,7 @@ function render(p, t, bg) {
 
 // ------------------------------------------------------------ 움직임
 function restParams() {
-  return { yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
+  return { smile_eye: 0, m_round: 0, m_wide: 0, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
     eye_L: 1, eye_R: 1, gaze_x: 0, gaze_y: 0, brow: 0, mouth: 0,
     hair_dx: 0, hair_dy: 0, rib_dx: 0, rib_dy: 0, bird_hop: 0, bird_sq: 0, bird_rot: 0 };
 }
@@ -365,6 +434,7 @@ class Motion {
     this.idleGaze = [0, 0]; this.nextGaze = 0; this.nextBlink = 2; this.blinkT = -1;
     this.hair = [0, 0, 0, 0]; this.rib = [0, 0, 0, 0];
     this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
+    this.smileLock = false;                                  // 눈웃음 고정
   }
   recalibrate() { this.neutral = null; this.calib = []; }
   ease(k, target, dt, tau) { this.p[k] += (target - this.p[k]) * (1 - Math.exp(-dt / Math.max(tau, 1e-4))); }
@@ -383,7 +453,7 @@ class Motion {
     }
     const idle = { yaw: 0.13 * Math.sin(t * 0.45) + 0.05 * Math.sin(t * 1.1), pitch: 0.07 * Math.sin(t * 0.33 + 1),
       head_roll: 0.035 * Math.sin(t * 0.27 + 0.5), head_x: 4 * Math.sin(t * 0.21), head_y: 0,
-      gaze_x: this.idleGaze[0], gaze_y: this.idleGaze[1], brow: 0, mouth: 0 };
+      gaze_x: this.idleGaze[0], gaze_y: this.idleGaze[1], brow: 0, mouth: 0, smile_eye: 0, m_round: 0, m_wide: 0 };
     if (now > this.nextBlink && this.blinkT < 0) this.blinkT = now;
     let bo = 1;
     if (this.blinkT >= 0) {
@@ -416,14 +486,18 @@ class Motion {
         brow: clamp((raw.brow - n.brow) * 2.2, -0.6, 1),
         mouth: Math.max(sstep(0.04, 0.42, raw.jaw), sstep(0.012, 0.11, raw.mg)),
         eye_L: oL, eye_R: oR,
+        smile_eye: sstep(0.35, 0.75, raw.smile || 0),
+        m_round: sstep(0.15, 0.5, Math.max(raw.funnel || 0, raw.pucker || 0)),
+        m_wide: sstep(0.25, 0.6, Math.max(raw.smile || 0, (raw.stretch || 0) * 1.3)),
       };
     }
     this.trackW += ((have ? 1 : 0) - this.trackW) * (1 - Math.exp(-dt / (have ? 0.25 : 0.8)));
     const w = this.trackW, tgt = {};
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
     if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
+    if (this.smileLock) tgt.smile_eye = 1;
     const taus = { yaw: 0.075, pitch: 0.075, head_roll: 0.08, head_x: 0.12, head_y: 0.12, gaze_x: 0.045, gaze_y: 0.06,
-      brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025 };
+      brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.13, m_round: 0.07, m_wide: 0.07 };
     for (const k in taus) this.ease(k, tgt[k], dt, taus[k]);
     p.body_x = p.head_x * 0.45 + p.yaw * 3;
     p.body_roll = p.head_roll * 0.22 + p.yaw * 0.012;
@@ -431,7 +505,7 @@ class Motion {
     const ax = p.head_x + p.yaw * 18 + p.body_x, ay = p.head_y + p.pitch * 9;
     this.spring(this.hair, ax, ay, 85, 8.5, dt);
     this.spring(this.rib, ax, ay, 42, 3.6, dt);
-    p.hair_dx = clamp((this.hair[0] - ax) * 1.3, -26, 26);
+    p.hair_dx = clamp((this.hair[0] - ax) * 1.3, -18, 18);
     p.hair_dy = clamp((this.hair[1] - ay) * 1.0, -15, 15);
     p.rib_dx = clamp((this.rib[0] - ax) * 1.7, -38, 38);
     p.rib_dy = clamp((this.rib[1] - ay) * 1.2, -20, 20);
@@ -485,6 +559,9 @@ function features(P, bs) {
     blinkL: bL, blinkR: bR, gx: (eyes[0][2] + eyes[1][2]) / 2,
     gy: ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) / 2 - ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) / 2,
     jaw: bs.jawOpen || 0, mg: d2(P[13], P[14]) / Math.max(d2(P[10], P[152]), 1),
+    smile: ((bs.mouthSmileLeft || 0) + (bs.mouthSmileRight || 0)) / 2,
+    funnel: bs.mouthFunnel || 0, pucker: bs.mouthPucker || 0,
+    stretch: ((bs.mouthStretchLeft || 0) + (bs.mouthStretchRight || 0)) / 2,
     brow: (bs.browInnerUp || 0) * 0.6 + ((bs.browOuterUpLeft || 0) + (bs.browOuterUpRight || 0)) / 2 * 0.4
       - ((bs.browDownLeft || 0) + (bs.browDownRight || 0)) / 2 * 0.6,
   };
@@ -625,16 +702,20 @@ function detect(now) {
 
 // ------------------------------------------------------------ 데모 (가짜 추적값)
 function demoRaw(t) {
-  t = t % 12;
-  let yaw = 0, pitch = 0, roll = 0, jaw = 0, bl = 0, br = 0, gx = 0, gy = 0;
-  if (t >= 1 && t < 4) { yaw = 0.45 * Math.sin((t - 1) * 2.1); gx = 0.12 * Math.sin((t - 1) * 2.1); }
-  if (t >= 4 && t < 6) { pitch = 0.12 * Math.sin((t - 4) * 4); roll = 0.22 * Math.sin((t - 4) * 1.6); }
-  if (t >= 6 && t < 8.5) jaw = Math.max(0, Math.sin((t - 6) * 11)) * 0.5 * (0.6 + 0.4 * Math.sin(t * 3));
-  if (t >= 8.5 && t < 9.5) bl = (t > 8.7 && t < 9.2) ? 1 : 0;
-  if (t >= 9.5 && t < 10.5) bl = br = (t > 9.7 && t < 10.2) ? 1 : 0;
-  if (t >= 10.5) { gx = 0.25 * Math.sin((t - 10.5) * 4); gy = 0.3 * Math.sin((t - 10.5) * 2); }
-  return { yaw, pitch: 0.45 + pitch, roll, cx: 0.04 * Math.sin(t * 0.7), cy: 0, blinkL: bl, blinkR: br, gx, gy: 0.05 + gy,
-    jaw, mg: 0, brow: 0.1 + (jaw > 0.3 ? 0.1 : 0) };
+  t = t % 18;
+  const r = { yaw: 0, pitch: 0.45, roll: 0, cx: 0.04 * Math.sin(t * 0.7), cy: 0, blinkL: 0, blinkR: 0, gx: 0, gy: 0.05,
+    jaw: 0, mg: 0, brow: 0.1, smile: 0, funnel: 0, pucker: 0, stretch: 0 };
+  const bump = (a, b) => (t > a && t < b ? Math.sin((t - a) / (b - a) * Math.PI) : 0);
+  if (t >= 1 && t < 4) { r.yaw = 0.45 * Math.sin((t - 1) * 2.1); r.gx = 0.12 * Math.sin((t - 1) * 2.1); }
+  if (t >= 4 && t < 6) { r.pitch += 0.12 * Math.sin((t - 4) * 4); r.roll = 0.22 * Math.sin((t - 4) * 1.6); }
+  r.jaw = 0.5 * bump(6, 7.4);                                     // 아
+  if (t >= 7.6 && t < 8.8) { r.jaw = 0.18 * bump(7.6, 8.8); r.stretch = 0.6 * bump(7.6, 8.8); }   // 이
+  if (t >= 9 && t < 10.2) { r.jaw = 0.15 * bump(9, 10.2); r.pucker = 0.8 * bump(9, 10.2); }      // 우
+  if (t >= 10.4 && t < 11.8) { r.jaw = 0.45 * bump(10.4, 11.8); r.funnel = 0.8 * bump(10.4, 11.8); } // 오
+  if (t >= 12 && t < 14.5) { r.smile = 0.95 * Math.min(1, bump(12, 14.5) * 1.6); r.jaw = 0.45 * bump(12.6, 14); } // 눈웃음
+  if (t >= 15 && t < 16) r.blinkL = (t > 15.2 && t < 15.7) ? 1 : 0;
+  if (t >= 16 && t < 17) r.blinkL = r.blinkR = (t > 16.2 && t < 16.7) ? 1 : 0;
+  return r;
 }
 
 // ------------------------------------------------------------ 화면 맞춤
@@ -671,6 +752,7 @@ $('file').onchange = (e) => {
 };
 $('bDemo').onclick = () => { const on = src.kind !== 'demo'; stopSource(); if (on) { src.kind = 'demo'; src.t0 = performance.now(); $('bDemo').classList.add('on'); motion.recalibrate(); } };
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
+$('bSmile').onclick = () => { motion.smileLock = !motion.smileLock; $('bSmile').classList.toggle('on', motion.smileLock); flash('눈웃음 고정 ' + (motion.smileLock ? '켬' : '끔')); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
 $('bBg').onclick = () => {
   bgIdx = (bgIdx + 1) % BGS.length; $('bBg').textContent = '배경: ' + BGS[bgIdx][0];
@@ -702,7 +784,7 @@ function statusText(now) {
   if (now < flashUntil) return flashMsg;
   if (lmLoading) return statusMsg;
   if (src.kind === 'none') return '대기 중 — 📷 카메라 켜기, 🧪 샘플 얼굴 시험, ▶ 자동 데모 중 하나를 눌러 보세요';
-  if (src.kind === 'demo') return '자동 데모 (고개 돌리기 → 끄덕·갸웃 → 말하기 → 윙크·깜빡 → 눈 굴리기)';
+  if (src.kind === 'demo') return '자동 데모 (고개 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 눈웃음 → 윙크·깜빡)';
   if (!landmarker) return statusMsg;
   const who = { camera: '카메라', image: '사진(시뮬)', video: '영상' }[src.kind];
   if (latest && now - latestT < 600) return `✅ 추적 중 — ${who} · ${trackFps.toFixed(0)}fps · ${delegateUsed === 'GPU' ? 'GPU' : 'CPU'}`
