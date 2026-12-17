@@ -132,13 +132,15 @@ async function loadRig() {
   const meta = await (await fetch('assets/meta.json')).json();
   R.meta = meta;
   const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static',
-    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
+    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'neck', 'collar', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
   R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
   const P = meta.parts;
   R.tex = {};
-  for (const n of ['body', 'backhair', 'head', 'hair', 'hair_pin', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
+  for (const n of ['body', 'neck', 'collar', 'backhair', 'head', 'hair', 'hair_pin', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
+  { const [x, y, w, h] = P.neck; R.mNeck = new Mesh(x, y, w, h, 10, 24); }
+  { const [x, y, w, h] = P.collar; R.mCollar = new Mesh(x, y, w, h, 2, 2); }
   // 몸: 아래로 80px 늘려서 기울여도 바닥이 안 비게
   {
     const [x, y, w, h] = P.body;
@@ -383,6 +385,22 @@ function render(p, t, bg) {
     t: [nk2[0] - NECK[0] + p.head_x + p.yaw * 5, nk2[1] - NECK[1] + p.head_y + p.pitch * 5],
     roll: p.head_roll + broll, yaw: p.yaw, pitch: p.pitch,
   };
+  // 목: 윗부분은 머리를, 아랫부분은 몸을 따라가며 휘어짐
+  {
+    const [hcx, , hrx, , hax] = HEADL.head;
+    const ca = Math.cos(st.roll), sa = Math.sin(st.roll), q = R.mNeck.q, o = R.mNeck.pos;
+    for (let k = 0; k < q.length; k += 2) {
+      const qx = q[k], qy = q[k + 1];
+      const bx = BM[0] * qx + BM[1] * qy + BM[2], by = BM[3] * qx + BM[4] * qy + BM[5];
+      let fx = 1 - ((qx - hcx) / hrx) ** 2; fx = fx < 0 ? 0 : fx > 1 ? 1 : fx; fx = fx * (2 - fx);
+      const dx = qx + fx * p.yaw * hax - NECK[0], dy = qy - NECK[1];
+      const hx = ca * dx - sa * dy + NECK[0] + st.t[0], hy = sa * dx + ca * dy + NECK[1] + st.t[1];
+      const w = 1 - sstep(705, 795, qy);
+      o[k] = bx + (hx - bx) * w; o[k + 1] = by + (hy - by) * w;
+    }
+    R.mNeck.draw(R.tex.neck);
+    warpAffine(R.mCollar, BM); R.mCollar.draw(R.tex.collar);
+  }
   const rollH = p.head_roll + broll;
   const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
   // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
