@@ -5,7 +5,7 @@ const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const NECK_BASE = [512, 790], NECK_TOP = [512, 712], NECK_LEN = 85;    // 목 아래·위 관절
 const HEAD_DROP = 13;                    // 목 25% 짧게: 머리 전체를 아래로
-const SHOW_BACKHAIR = false;             // 뒷머리·밑머리 레이어 (지금은 뺌)
+const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 const RIBBON_STRAND = 9;                 // 리본이 따라 흔들릴 옆머리 가닥
 const BOW_KNOT = [701, 207];             // 리본 매듭 (고리 흔들림 중심)
 const BODY_TURN = 16;                    // 몸 돌리기 최대 이동(px)
@@ -438,7 +438,6 @@ function render(p, t, bg) {
     const q = mesh.q, o = mesh.pos;
     for (let k = 0; k < q.length; k += 2) { const r = bodyF(q[k], q[k + 1]); o[k] = r[0]; o[k + 1] = r[1]; }
   };
-  warpBody(R.mBody); R.mBody.draw(R.tex.body);
   // 관절: 목 아래(어깨) 관절에서 목이 곧게 기울고, 목 위 관절에서 머리가 돎
   // 옆으로 옮기기는 대부분 상체가 기울어서 하고, 목은 나머지만 살짝 기움
   const phi = clamp(0.35 * p.head_roll + 0.3 * (p.head_x - p.body_x) / NECK_LEN, -0.22, 0.22);
@@ -449,6 +448,16 @@ function render(p, t, bg) {
     t: [ntp[0] - NECK_TOP[0] + p.yaw * 3, ntp[1] - NECK_TOP[1] + p.pitch * 5 + p.head_y * 0.3 + HEAD_DROP],
     roll: p.head_roll + broll, yaw: p.yaw, pitch: p.pitch,
   };
+  const rollH = p.head_roll + broll;
+  // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
+  // 밑머리: 가닥이 벌어지거나 반동으로 흔들려도 빈틈이 안 보이게
+  if (SHOW_BACKHAIR) {
+    warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = strandField('backhair', p.strands, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
+    R.m_hair_under.draw(R.tex.hair_under);
+    warpHead(R.m_backhair, 'backhair', st, (qx, qy) => strandField('backhair', p.strands, qx, qy, rollH));
+    R.m_backhair.draw(R.tex.backhair);
+  }
+  warpBody(R.mBody); R.mBody.draw(R.tex.body);
   // 목: 곧게 기울고, 맨 아래 옷깃 근처만 살처럼 살짝 이어짐
   {
     const q = R.mNeck.q, o = R.mNeck.pos;
@@ -462,16 +471,7 @@ function render(p, t, bg) {
     R.mNeck.draw(R.tex.neck);
     warpBody(R.mCollar); R.mCollar.draw(R.tex.collar);
   }
-  const rollH = p.head_roll + broll;
   const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
-  // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
-  // 밑머리: 가닥이 벌어지거나 반동으로 흔들려도 빈틈이 안 보이게
-  if (SHOW_BACKHAIR) {
-    warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = strandField('backhair', p.strands, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
-    R.m_hair_under.draw(R.tex.hair_under);
-    warpHead(R.m_backhair, 'backhair', st, (qx, qy) => strandField('backhair', p.strands, qx, qy, rollH));
-    R.m_backhair.draw(R.tex.backhair);
-  }
   warpHead(R.m_head, 'head', st, (qx, qy) => [0, jaw * sstep(675, 730, qy)]);
   R.m_head.draw(R.tex.head);
   const fs = clamp(view.s * view.dpr, 1, 2);
