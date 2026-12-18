@@ -509,7 +509,7 @@ function render(p, t, bg) {
   const [bx, by, bw, bh] = R.meta.parts.bird;
   const fx = bx + bw * 0.48, fy = by + bh * 0.92, sq = p.bird_sq;
   const S2 = [1 + sq * 0.5, 0, -fx * sq * 0.5, 0, 1 - sq, fy * sq];
-  const M2 = mmul(BM, mmul(mtr(bodyDx(fx), -p.bird_hop), mmul(mrot(p.bird_rot, fx, fy), S2)));
+  const M2 = mmul(BM, mtr(bodyDx(fx), 0));                    // 몸에 딱 붙음
   { // 여우 귀·꼬리는 앞머리처럼 흔들림
     const q = R.mBird.q, o = R.mBird.pos;
     for (let k = 0; k < q.length; k += 2) {
