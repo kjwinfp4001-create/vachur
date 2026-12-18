@@ -923,8 +923,56 @@ $('bAcc').onclick = () => { accIdx = (accIdx + 1) % 3; $('bAcc').textContent = '
 $('bPrev').onclick = () => { showPrev = !showPrev; $('bPrev').classList.toggle('on', showPrev); $('preview').style.display = showPrev ? 'block' : 'none'; };
 $('bHide').onclick = () => { document.body.classList.add('hide-ui'); layout(); };
 $('showui').onclick = () => { document.body.classList.remove('hide-ui'); layout(); };
-// 마이크 립싱크: 소리 크기 -> 입, 낮은 소리 많으면 오/우, 높은 소리 많으면 이
-const mic = { on: false, an: null, buf: null, fbuf: null, floor: -55, lv: 0, rnd: 0, wid: 0, stream: null, ctx: null };
+// 마이크 립싱크: 소리 크기 -> 입 벌림, 소리에서 모음(F1·F2)을 찾아 아/이/우/오 입 모양
+const mic = { on: false, an: null, buf: null, fbuf: null, floor: -55, lv: 0, rnd: 0, wid: 0, stream: null, ctx: null, fhist: [] };
+// LPC로 모음 소리 높낮이(F1, F2) 찾기
+function formants(x, sr) {
+  const n = x.length; if (n < 256) return null;
+  let mean = 0; for (let i = 0; i < n; i++) mean += x[i]; mean /= n;
+  const y = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const v = x[i] - mean, p = i ? x[i - 1] - mean : v; y[i] = (v - 0.97 * p) * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (n - 1))); }
+  const order = Math.round(sr / 1000) + 2;
+  const r = new Float64Array(order + 1);
+  for (let k = 0; k <= order; k++) { let a = 0; for (let i = k; i < n; i++) a += y[i] * y[i - k]; r[k] = a; }
+  if (r[0] <= 1e-9) return null;
+  r[0] *= 1.0001;
+  // 레빈슨-더빈
+  let a = new Float64Array(order + 1); a[0] = 1; let e = r[0];
+  for (let i = 1; i <= order; i++) {
+    let acc = r[i]; for (let j = 1; j < i; j++) acc += a[j] * r[i - j];
+    const k = -acc / e; const na = a.slice();
+    for (let j = 1; j < i; j++) na[j] = a[j] + k * a[i - j];
+    na[i] = k; a = na; e *= (1 - k * k); if (e <= 0) return null;
+  }
+  // 다항식 근 (두란트-커너)
+  const m = order; const zr = new Float64Array(m), zi = new Float64Array(m);
+  for (let i = 0; i < m; i++) { const ang = 2 * Math.PI * i / m + 0.4; zr[i] = 0.9 * Math.cos(ang); zi[i] = 0.9 * Math.sin(ang); }
+  for (let it = 0; it < 80; it++) {
+    let maxd = 0;
+    for (let i = 0; i < m; i++) {
+      let pr = 1, pi = 0;                                         // p(z) = z^m + a1 z^(m-1) + ...
+      for (let j = 1; j <= m; j++) { const t = pr * zr[i] - pi * zi[i] + a[j]; pi = pr * zi[i] + pi * zr[i]; pr = t; }
+      let dr = 1, di = 0;
+      for (let j = 0; j < m; j++) if (j !== i) { const xr = zr[i] - zr[j], xi = zi[i] - zi[j]; const t = dr * xr - di * xi; di = dr * xi + di * xr; dr = t; }
+      const den = dr * dr + di * di + 1e-18;
+      const qr = (pr * dr + pi * di) / den, qi = (pi * dr - pr * di) / den;
+      zr[i] -= qr; zi[i] -= qi; maxd = Math.max(maxd, Math.abs(qr) + Math.abs(qi));
+    }
+    if (maxd < 1e-7) break;
+  }
+  const fr = [];
+  for (let i = 0; i < m; i++) {
+    if (zi[i] <= 0.01) continue;
+    const f = Math.atan2(zi[i], zr[i]) * sr / (2 * Math.PI), bw = -sr / Math.PI * Math.log(Math.hypot(zr[i], zi[i]) + 1e-9);
+    if (f > 220 && f < 3600 && bw < 450) fr.push(f);
+  }
+  fr.sort((p, q) => p - q);
+  return fr.length >= 2 ? [fr[0], fr[1]] : null;
+}
+function vowelShape(f1, f2) {          // -> [입 크기 곱, 우/오 쪽, 이 쪽]
+  const cl = (v) => clamp(v, 0, 1);
+  return [0.4 + 0.6 * cl((f1 - 320) / 450), cl((1250 - f2) / 450) * cl((700 - f1) / 250 + 0.4), cl((f2 - 1750) / 650) * cl((650 - f1) / 250 + 0.3)];
+}
 async function micToggle() {
   if (mic.on) {
     mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close();
@@ -934,34 +982,47 @@ async function micToggle() {
     mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     mic.ctx = new (window.AudioContext || window.webkitAudioContext)();
     const srcN = mic.ctx.createMediaStreamSource(mic.stream);
-    mic.an = mic.ctx.createAnalyser(); mic.an.fftSize = 1024; mic.an.smoothingTimeConstant = 0.3;
+    mic.an = mic.ctx.createAnalyser(); mic.an.fftSize = 2048; mic.an.smoothingTimeConstant = 0.3;
     srcN.connect(mic.an);
     mic.buf = new Float32Array(mic.an.fftSize); mic.fbuf = new Float32Array(mic.an.frequencyBinCount);
-    mic.on = true; $('bMic').classList.add('on'); flash('마이크 립싱크 켬 — 말하면 입이 움직여요');
+    mic.on = true; mic.fhist = []; $('bMic').classList.add('on'); flash('마이크 립싱크 켬 — 말하면 입이 움직여요');
   } catch (e) { flash('마이크를 못 열었어요: ' + e.message); }
 }
 function micUpdate() {
   if (!mic.on) return;
   mic.an.getFloatTimeDomainData(mic.buf);
-  let s = 0; for (let i = 0; i < mic.buf.length; i++) s += mic.buf[i] * mic.buf[i];
-  const db = 20 * Math.log10(Math.sqrt(s / mic.buf.length) + 1e-9);
+  const L = mic.buf.length, tail = Math.min(1024, L);
+  let s = 0; for (let i = L - tail; i < L; i++) s += mic.buf[i] * mic.buf[i];
+  const db = 20 * Math.log10(Math.sqrt(s / tail) + 1e-9);
   mic.floor += (db - mic.floor) * (db < mic.floor ? 0.2 : 0.002);           // 주변 소음은 자동으로 맞춤
   mic.floor = clamp(mic.floor, -75, -25);
-  const lv = sstep(0, 1, (db - (mic.floor + 6)) / 26);
-  let rnd = 0, wid = 0;
+  let lv = sstep(0, 1, (db - (mic.floor + 6)) / 26);
+  let rnd = 0, wid = 0, opn = 1;
   if (lv > 0.05) {
-    mic.an.getFloatFrequencyData(mic.fbuf);
-    const hz = mic.ctx.sampleRate / mic.an.fftSize;
-    let lo = 0, hi = 0;
-    for (let i = 0; i < mic.fbuf.length; i++) {
-      const f = i * hz, m = Math.pow(10, mic.fbuf[i] / 20);
-      if (f > 250 && f < 900) lo += m; else if (f > 1800 && f < 4000) hi += m;
+    // 16kHz 근처로 줄여서 모음 높낮이 찾기
+    const d = Math.max(1, Math.round(mic.ctx.sampleRate / 16000)), n = Math.floor(L / d), x = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let a = 0; for (let k = 0; k < d; k++) a += mic.buf[i * d + k]; x[i] = a / d; }
+    const ff = formants(x, mic.ctx.sampleRate / d);
+    if (ff) {
+      mic.fhist.push(ff); if (mic.fhist.length > 3) mic.fhist.shift();
+      const med = (k) => mic.fhist.map((v) => v[k]).sort((p, q) => p - q)[mic.fhist.length >> 1];
+      [opn, rnd, wid] = vowelShape(med(0), med(1));
+    } else {
+      mic.an.getFloatFrequencyData(mic.fbuf);
+      const hz = mic.ctx.sampleRate / mic.an.fftSize;
+      let lo = 0, hi = 0;
+      for (let i = 0; i < mic.fbuf.length; i++) {
+        const f = i * hz, m = Math.pow(10, mic.fbuf[i] / 20);
+        if (f > 250 && f < 900) lo += m; else if (f > 1800 && f < 4000) hi += m;
+      }
+      const r = hi / (lo + 1e-6);
+      rnd = clamp((0.12 - r) / 0.08, 0, 1); wid = clamp((r - 0.35) / 0.3, 0, 1); opn = 0.6;
     }
-    const r = hi / (lo + 1e-6);
-    rnd = clamp((0.12 - r) / 0.08, 0, 1); wid = clamp((r - 0.35) / 0.3, 0, 1);
-  }
-  mic.rnd += (rnd - mic.rnd) * 0.3; mic.wid += (wid - mic.wid) * 0.3;
-  motion.voice = [lv, mic.rnd, mic.wid];
+  } else mic.fhist = [];
+  lv *= opn;
+  mic.lv += (lv - mic.lv) * (lv > mic.lv ? 0.75 : 0.35);                  // 열 땐 빠르게, 닫을 땐 살짝 천천히
+  mic.rnd += (rnd - mic.rnd) * 0.4; mic.wid += (wid - mic.wid) * 0.4;
+  motion.voice = [mic.lv, mic.rnd, mic.wid];
 }
 $('bMic').onclick = micToggle;
 let flashMsg = '', flashUntil = 0;
