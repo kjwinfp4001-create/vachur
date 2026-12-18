@@ -301,32 +301,21 @@ function composeFace(p, fs) {
   const B = R.meta.mouth_boxes, [mx, my] = R.meta.mouth_sprites;
   const tot = Wm.reduce((a, b) => a + b, 0);
   const tb = [0, 1, 2, 3].map((j) => Wm.reduce((acc, w, k) => acc + w * B[k][j], 0) / tot);
+  // 잔상 없이: 한 번에 한 장만 그리고, 크기·위치는 섞인 값(tb)으로 이어지게
   const S = 1 - Wm[0];
-  const aLine = 1 - sstep(0.15, 0.6, S);
-  if (aLine > 0.003) { ctx.globalAlpha = aLine; ctx.drawImage(I.mouth0, mx - FX0, my - FY0); ctx.globalAlpha = 1; }
-  if (S > 0.003) {
-    const g = R.mc, gx = R.mctx;
-    const GW = Math.ceil(160 * fs), GH = Math.ceil(110 * fs);
-    if (g.width !== GW || g.height !== GH) { g.width = GW; g.height = GH; }
-    gx.setTransform(1, 0, 0, 1, 0, 0); gx.clearRect(0, 0, GW, GH);
-    const gox = mx - 5, goy = my - 5;                     // 입 작업 상자 (1024 좌표)
-    gx.setTransform(fs, 0, 0, fs, -gox * fs, -goy * fs);
-    const order = [1, 2, 3, 4, 5].filter((k) => Wm[k] > 0.003).sort((a, b) => Wm[b] - Wm[a]);
-    let acc = 0;
+  if (S < 0.12) ctx.drawImage(I.mouth0, mx - FX0, my - FY0);
+  else {
+    let k = 1;
+    for (let i = 2; i <= 5; i++) if (Wm[i] > Wm[k]) k = i;
+    const prev = R.mouthK || 1;
+    if (prev >= 1 && Wm[prev] > Wm[k] - 0.1) k = prev;       // 비슷할 때는 그대로 (깜빡임 방지)
+    R.mouthK = k;
+    const b = B[k];
     const tcx = (tb[0] + tb[2]) / 2, tty = tb[1], tw = Math.max(tb[2] - tb[0], 1), th = Math.max(tb[3] - tb[1], 1);
-    for (const k of order) {
-      acc += Wm[k];
-      const b = B[k], sxk = tw / (b[2] - b[0]), syk = th / (b[3] - b[1]);
-      gx.save();
-      gx.globalAlpha = Math.min(1, Wm[k] / acc);
-      gx.translate(tcx, tty); gx.scale(sxk, syk);
-      gx.drawImage(I['mouth' + k], mx - (b[0] + b[2]) / 2, my - b[1]);
-      gx.restore();
-    }
     ctx.save();
-    ctx.globalAlpha = sstep(0, 0.3, S);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(g, (gox - FX0) * fs, (goy - FY0) * fs);
+    ctx.translate(tcx - FX0, tty - FY0);
+    ctx.scale(tw / (b[2] - b[0]), th / (b[3] - b[1]));
+    ctx.drawImage(I['mouth' + k], mx - (b[0] + b[2]) / 2, my - b[1]);
     ctx.restore();
   }
   if (!R.texFace) R.texFace = makeTex(c); else updateTex(R.texFace, c);
