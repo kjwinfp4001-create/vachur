@@ -5,6 +5,7 @@ const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const NECK_BASE = [512, 790], NECK_TOP = [512, 712], NECK_LEN = 85;    // 목 아래·위 관절
 const HEAD_DROP = 13;                    // 목 25% 짧게: 머리 전체를 아래로
+const BOW_KNOT = [701, 207];             // 리본 매듭 (고리 흔들림 중심)
 const BODY_TURN = 16;                    // 몸 돌리기 최대 이동(px)
 // 머리카락 가닥 [끝, 뿌리, 굵기, 무리]
 const STRANDS = {
@@ -173,7 +174,7 @@ async function loadRig() {
     R.mBody = new Mesh(x, y, w, h, 32, 3, [y, y + h, y + h + 80], [0, 1, 1]);
   }
   // 머리카락은 가닥마다 따로 휘게 촘촘한 격자
-  for (const [n, g] of [['hair_under', 28], ['backhair', 36], ['head', 28], ['hair', 52], ['headband', 28]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
+  for (const [n, g] of [['hair_under', 28], ['backhair', 36], ['head', 28], ['hair', 52], ['headband', 44]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
   { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 2, 2); }
   R.mFace = new Mesh(FX0, FY0, FW, FH, 24, 18);
   // 얼굴 합성용 캔버스
@@ -481,9 +482,21 @@ function render(p, t, bg) {
   const acc = p.acc || 0;                                     // 0 머리띠, 1 핀, 2 둘 다
   R.m_hair.draw(acc === 1 || acc === 2 ? R.tex.hair_pin : R.tex.hair);
   const rsway = Math.sin(t * 1.7 + 1.0) * 2.0;
+  // 리본 고리(튀어나온 부분): 매듭을 중심으로 살짝 돌며 흔들림 (머리 움직임에 늦게 따라옴)
+  const bth = clamp(p.rib_dx * 0.006, -0.14, 0.14) + 0.035 * Math.sin(t * 2.3 + 0.4) - rollH * 0.35;
+  const bth2 = 0.025 * Math.sin(t * 3.1 + 2.0);
   warpHead(R.m_headband, 'headband', st, (qx, qy) => {
     const w = sstep(300, 630, qy) * sstep(735, 790, qx);
-    return [(p.rib_dx + rsway + rollH * (qy - 300) * 0.45) * w, p.rib_dy * w * 0.4];
+    let dx = (p.rib_dx + rsway + rollH * (qy - 300) * 0.45) * w, dy = p.rib_dy * w * 0.4;
+    const ux = qx - BOW_KNOT[0], uy = qy - BOW_KNOT[1], d = Math.hypot(ux, uy);
+    const yc = 0.001975 * (qx - 525) ** 2 + 147;                  // 머리띠 띠 가운데 선 (왼쪽)
+    const notBand = qx < 700 ? sstep(26, 40, Math.abs(qy - yc)) : 1;
+    const wb = sstep(22, 95, d) * notBand * (1 - sstep(280, 325, qy)) * sstep(585, 615, qx);
+    if (wb > 0) {
+      const th = bth + (qx < BOW_KNOT[0] ? bth2 : -bth2), c = Math.cos(th), s = Math.sin(th);
+      dx += wb * (c * ux - s * uy - ux); dy += wb * (s * ux + c * uy - uy);
+    }
+    return [dx, dy];
   });
   if (acc === 0 || acc === 2) R.m_headband.draw(R.tex.headband);
   // 새
