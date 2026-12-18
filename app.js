@@ -5,6 +5,7 @@ const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const NECK_BASE = [512, 790], NECK_TOP = [512, 712], NECK_LEN = 85;    // 목 아래·위 관절
 const HEAD_DROP = 13;                    // 목 25% 짧게: 머리 전체를 아래로
+const SHOW_BACKHAIR = false;             // 뒷머리·밑머리 레이어 (지금은 뺌)
 const RIBBON_STRAND = 9;                 // 리본이 따라 흔들릴 옆머리 가닥
 const BOW_KNOT = [701, 207];             // 리본 매듭 (고리 흔들림 중심)
 const BODY_TURN = 16;                    // 몸 돌리기 최대 이동(px)
@@ -460,10 +461,12 @@ function render(p, t, bg) {
   const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
   // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
   // 밑머리: 가닥이 벌어지거나 반동으로 흔들려도 빈틈이 안 보이게
-  warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = strandField('backhair', p.strands, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
-  R.m_hair_under.draw(R.tex.hair_under);
-  warpHead(R.m_backhair, 'backhair', st, (qx, qy) => strandField('backhair', p.strands, qx, qy, rollH));
-  R.m_backhair.draw(R.tex.backhair);
+  if (SHOW_BACKHAIR) {
+    warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = strandField('backhair', p.strands, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
+    R.m_hair_under.draw(R.tex.hair_under);
+    warpHead(R.m_backhair, 'backhair', st, (qx, qy) => strandField('backhair', p.strands, qx, qy, rollH));
+    R.m_backhair.draw(R.tex.backhair);
+  }
   warpHead(R.m_head, 'head', st, (qx, qy) => [0, jaw * sstep(675, 730, qy)]);
   R.m_head.draw(R.tex.head);
   const fs = clamp(view.s * view.dpr, 1, 2);
@@ -482,20 +485,18 @@ function render(p, t, bg) {
   warpHead(R.m_hair, 'hair', st, (qx, qy) => strandField('hair', p.strands, qx, qy, rollH));
   const acc = p.acc || 0;                                     // 0 머리띠, 1 핀, 2 둘 다
   R.m_hair.draw(acc === 1 || acc === 2 ? R.tex.hair_pin : R.tex.hair);
-  // 리본(고리+꼬리)은 옆머리(오른쪽 옆머리 가닥)와 똑같이 흔들림: 매듭을 중심으로 돌고, 멀수록 각도를 줄여 끝은 옆머리만큼 움직임
+  // 리본: 꼬리는 옆머리 가닥처럼 끝으로 갈수록 크게 흔들리고, 고리는 매듭을 중심으로 아주 살짝만 돎
   const [sdx, sdy] = p.strands ? p.strands.hair[RIBBON_STRAND] : [0, 0];
-  const bth = clamp(sdx / 90, -0.35, 0.35) - rollH * 0.35;
+  const bth = clamp(sdx / 90 * 0.22, -0.08, 0.08) - rollH * 0.1;
+  const bc = Math.cos(bth), bs = Math.sin(bth);
   warpHead(R.m_headband, 'headband', st, (qx, qy) => {
-    const w = sstep(300, 630, qy) * sstep(735, 790, qx);
-    let dx = rollH * (qy - 300) * 0.45 * w, dy = sdy * w * 0.4;
+    const tw = clamp((qy - 230) / 380, 0, 1) ** 1.3 * sstep(712, 745, qx);
+    let dx = sdx * tw + rollH * (qy - 230) * 0.45 * tw, dy = sdy * tw * 0.4;
     const ux = qx - BOW_KNOT[0], uy = qy - BOW_KNOT[1], d = Math.hypot(ux, uy);
     const yc = 0.001975 * (qx - 525) ** 2 + 147;                  // 머리띠 띠 가운데 선 (왼쪽)
     const notBand = qx < 700 ? sstep(26, 40, Math.abs(qy - yc)) : 1;
-    const wb = sstep(22, 95, d) * notBand * sstep(585, 615, qx);
-    if (wb > 0) {
-      const th = bth * Math.min(1, 90 / Math.max(d, 1)), c = Math.cos(th), s = Math.sin(th);
-      dx += wb * (c * ux - s * uy - ux); dy += wb * (s * ux + c * uy - uy);
-    }
+    const wb = sstep(22, 95, d) * notBand * sstep(585, 615, qx) * (1 - sstep(260, 310, qy));
+    if (wb > 0) { dx += wb * (bc * ux - bs * uy - ux); dy += wb * (bs * ux + bc * uy - uy); }
     return [dx, dy];
   });
   if (acc === 0 || acc === 2) R.m_headband.draw(R.tex.headband);
