@@ -391,6 +391,16 @@ function warpHead(mesh, name, st, extra) {
     o[k + 1] = sa * dx + ca * dy + py + ty;
   }
 }
+function puffD(qx, qy, puff) {                               // 볼빵빵: 양볼이 바깥으로 부풀음
+  if (puff < 0.003) return [0, 0];
+  let dx = 0, dy = 0;
+  for (const sd of ['L', 'R']) {
+    const e = R.eyeC[sd], sg = e[0] < 512 ? -1 : 1, cx = e[0] + sg * 6, cy = 652;
+    const rx = qx - cx, ry = qy - cy, g = Math.exp(-(rx * rx + ry * ry) / (2 * 40 * 40)) * puff;
+    dx += (rx * 0.6 + sg * 18) * g; dy += ry * 0.45 * g;
+  }
+  return [dx, dy];
+}
 function warpAffine(mesh, M) {
   const q = mesh.q, o = mesh.pos;
   for (let k = 0; k < q.length; k += 2) {
@@ -472,7 +482,7 @@ function render(p, t, bg) {
     warpBody(R.mCollar); R.mCollar.draw(R.tex.collar);
   }
   const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
-  warpHead(R.m_head, 'head', st, (qx, qy) => [0, jaw * sstep(675, 730, qy)]);
+  warpHead(R.m_head, 'head', st, (qx, qy) => { const d = puffD(qx, qy, p.puff || 0); return [d[0], d[1] + jaw * sstep(675, 730, qy)]; });
   R.m_head.draw(R.tex.head);
   const fs = clamp(view.s * view.dpr, 1, 2);
   composeFace(p, fs);
@@ -483,7 +493,8 @@ function render(p, t, bg) {
     if (qL > 0) dx -= qL * (qx - EC.L[0]) * Math.exp(-(((qx - EC.L[0]) / 75) ** 2) - (((qy - EC.L[1]) / 60) ** 2));
     if (qR > 0) dx -= qR * (qx - EC.R[0]) * Math.exp(-(((qx - EC.R[0]) / 75) ** 2) - (((qy - EC.R[1]) / 60) ** 2));
     dx += p.yaw * 7 * Math.exp(-(((qx - 517) / 45) ** 2) - (((qy - 615) / 40) ** 2));
-    return [dx, jaw * sstep(675, 730, qy)];
+    const d = puffD(qx, qy, p.puff || 0);
+    return [dx + d[0], d[1] + jaw * sstep(675, 730, qy)];
   });
   R.mFace.draw(R.texFace);
   // 앞머리 (가닥마다 따로, 눈 위 가운데는 덜 움직이게)
@@ -524,7 +535,7 @@ function render(p, t, bg) {
 
 // ------------------------------------------------------------ 움직임
 function restParams() {
-  return { acc: 0, smile_eye: 0, m_round: 0, m_wide: 0, hl_x: 0, hl_y: 0, body_yaw: 0, strands: null, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
+  return { acc: 0, puff: 0, smile_eye: 0, m_round: 0, m_wide: 0, hl_x: 0, hl_y: 0, body_yaw: 0, strands: null, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
     eye_L: 1, eye_R: 1, gaze_x: 0, gaze_y: 0, brow: 0, mouth: 0,
     hair_dx: 0, hair_dy: 0, rib_dx: 0, rib_dy: 0, bird_hop: 0, bird_sq: 0, bird_rot: 0 };
 }
@@ -535,6 +546,7 @@ class Motion {
     this.idleGaze = [0, 0]; this.nextGaze = 0; this.nextBlink = 2; this.blinkT = -1;
     this.hair = [0, 0, 0, 0]; this.rib = [0, 0, 0, 0];
     this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
+    this.puffLock = false;                                   // 볼빵빵 고정
     this.smileLock = false;                                  // 눈웃음 고정
     this.eyeV = { eye_L: 0, eye_R: 0 }; this.hl = [0, 0, 0, 0];
     this.voice = null;                                       // [크기, 오, 이] 마이크
@@ -602,8 +614,10 @@ class Motion {
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
     if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
     if (this.smileLock) tgt.smile_eye = 1;
+    tgt.puff = this.puffLock ? 1 : 0;
+    if (this.puffLock) { tgt.mouth = 0; tgt.m_round = 0; tgt.m_wide = 0; }
     // 마이크: 카메라 입과 목소리 입 중 큰 쪽
-    if (this.voice) {
+    if (this.voice && !this.puffLock) {
       const [lv, vr, vw] = this.voice;
       if (lv > tgt.mouth) {
         tgt.mouth = lv * 0.9;
@@ -613,7 +627,7 @@ class Motion {
       }
     }
     const taus = { yaw: 0.075, pitch: 0.075, head_roll: 0.08, head_x: 0.12, head_y: 0.12, gaze_x: 0.045, gaze_y: 0.06,
-      brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.18, m_round: 0.07, m_wide: 0.07 };
+      brow: 0.1, mouth: 0.07, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.18, m_round: 0.07, m_wide: 0.07, puff: 0.12 };
     for (const k in taus) if (k !== 'eye_L' && k !== 'eye_R') this.ease(k, tgt[k], dt, taus[k]);
     // 눈 뜨고 감기: 살짝 튕기는 스프링 (깜빡임 끝에 통통)
     for (const k of ['eye_L', 'eye_R']) {
@@ -913,6 +927,7 @@ $('file').onchange = (e) => {
 };
 $('bDemo').onclick = () => { const on = src.kind !== 'demo'; stopSource(); if (on) { src.kind = 'demo'; src.t0 = performance.now(); $('bDemo').classList.add('on'); motion.recalibrate(); } };
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
+$('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').classList.toggle('on', motion.puffLock); flash('볼빵빵 ' + (motion.puffLock ? '켬' : '끔')); };
 $('bSmile').onclick = () => { motion.smileLock = !motion.smileLock; $('bSmile').classList.toggle('on', motion.smileLock); flash('눈웃음 고정 ' + (motion.smileLock ? '켬' : '끔')); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
 $('bBg').onclick = () => {
