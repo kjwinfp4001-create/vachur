@@ -25,7 +25,8 @@ const STRANDS = {
 };
 // 무리별 [스프링 세기, 감쇠, 따라가는 정도, 최대 이동, 혼자 살랑 크기, 살랑 빠르기]
 const STRAND_MIX = 110;                  // 이 거리 안의 가닥끼리 움직임 섞기 (따로 놀면 접혀 보임)
-const STRAND_WIDE = 4;                   // 가닥 영향 넓이(제곱 배율)
+const STRAND_WIDE = 2.8;                 // 가닥 영향 넓이(제곱 배율)
+const STRAND_OWN = 0.6;                  // 가닥 자기 움직임 비율 (나머지는 이웃 가닥 따라감)
 const STRAND_GROUP = { side: [38, 3.2, 2.25, 39, 2.4, 1.05], bang: [45, 3.8, 1.8, 31, 1.9, 1.15],
   flick: [60, 2.5, 0.65, 9, 0.6, 1.4], ahoge: [55, 1.8, 1.6, 22, 2.0, 1.9], back: [30, 3, 1, 16, 1, 0.85] };
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
@@ -157,13 +158,13 @@ async function loadRig() {
   const meta = await (await fetch('assets/meta.json')).json();
   R.meta = meta;
   const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static',
-    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'neck', 'collar', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
+    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'neck', 'collar', 'hair_under', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash', 'hl']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
   R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
   const P = meta.parts;
   R.tex = {};
-  for (const n of ['body', 'neck', 'collar', 'backhair', 'head', 'hair', 'hair_pin', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
+  for (const n of ['body', 'neck', 'collar', 'hair_under', 'backhair', 'head', 'hair', 'hair_pin', 'headband', 'bird']) R.tex[n] = makeTex(R.img[n]);
   { const [x, y, w, h] = P.neck; R.mNeck = new Mesh(x, y, w, h, 10, 24); }
   { const [x, y, w, h] = P.collar; R.mCollar = new Mesh(x, y, w, h, 24, 4); }
   // 몸: 아래로 80px 늘려서 기울여도 바닥이 안 비게
@@ -172,7 +173,7 @@ async function loadRig() {
     R.mBody = new Mesh(x, y, w, h, 32, 3, [y, y + h, y + h + 80], [0, 1, 1]);
   }
   // 머리카락은 가닥마다 따로 휘게 촘촘한 격자
-  for (const [n, g] of [['backhair', 36], ['head', 28], ['hair', 52], ['headband', 28]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
+  for (const [n, g] of [['hair_under', 28], ['backhair', 36], ['head', 28], ['hair', 52], ['headband', 28]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
   { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 2, 2); }
   R.mFace = new Mesh(FX0, FY0, FW, FH, 24, 18);
   // 얼굴 합성용 캔버스
@@ -456,6 +457,9 @@ function render(p, t, bg) {
   const rollH = p.head_roll + broll;
   const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
   // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
+  // 밑머리: 가닥이 벌어지거나 반동으로 흔들려도 빈틈이 안 보이게
+  warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = strandField('backhair', p.strands, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
+  R.m_hair_under.draw(R.tex.hair_under);
   warpHead(R.m_backhair, 'backhair', st, (qx, qy) => strandField('backhair', p.strands, qx, qy, rollH));
   R.m_backhair.draw(R.tex.backhair);
   warpHead(R.m_head, 'head', st, (qx, qy) => [0, jaw * sstep(675, 730, qy)]);
@@ -611,7 +615,8 @@ class Motion {
     for (const k in STRANDS) {
       offs[k] = STRANDS[k].map(([, , , grp], i) => {
         let [kk, cc, gain, mx, amp, fq] = STRAND_GROUP[grp];
-        kk *= 0.85 + 0.3 * ((i * 37) % 10) / 10;                 // 가닥마다 조금씩 다르게
+        const vr = ((i * 37 + (k === 'hair' ? 0 : 5)) % 10) / 10;
+        kk *= 0.7 + 0.6 * vr; cc *= 0.85 + 0.3 * (1 - vr);         // 가닥마다 반동 속도 다르게
         const s = this.sp[k][i];
         for (let j = 0; j < 3; j++) {
           const h = dt / 3;
@@ -624,10 +629,12 @@ class Motion {
         return [dx, dy];
       });
       const L = STRANDS[k], o = offs[k];
-      offs[k] = L.map(([ti]) => {
+      offs[k] = L.map(([ti], i) => {
         let sx = 0, sy = 0, sw = 0;
-        L.forEach(([tj], j) => { const w = Math.exp(-((ti[0] - tj[0]) ** 2 + (ti[1] - tj[1]) ** 2) / (STRAND_MIX * STRAND_MIX)); sx += w * o[j][0]; sy += w * o[j][1]; sw += w; });
-        return [sx / sw, sy / sw];
+        L.forEach(([tj], j) => { if (j === i) return; const w = Math.exp(-((ti[0] - tj[0]) ** 2 + (ti[1] - tj[1]) ** 2) / (STRAND_MIX * STRAND_MIX)); sx += w * o[j][0]; sy += w * o[j][1]; sw += w; });
+        if (sw < 1e-6) return o[i];
+        // 자기 움직임 + 이웃 가닥에 살짝 묶임
+        return [STRAND_OWN * o[i][0] + (1 - STRAND_OWN) * sx / sw, STRAND_OWN * o[i][1] + (1 - STRAND_OWN) * sy / sw];
       });
     }
     p.strands = offs;
