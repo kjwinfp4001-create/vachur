@@ -5,6 +5,7 @@ const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
 const NECK_BASE = [512, 790], NECK_TOP = [512, 712], NECK_LEN = 85;    // 목 아래·위 관절
 const HEAD_DROP = 13;                    // 목 25% 짧게: 머리 전체를 아래로
+const RIBBON_STRAND = 9;                 // 리본이 따라 흔들릴 옆머리 가닥
 const BOW_KNOT = [701, 207];             // 리본 매듭 (고리 흔들림 중심)
 const BODY_TURN = 16;                    // 몸 돌리기 최대 이동(px)
 // 머리카락 가닥 [끝, 뿌리, 굵기, 무리]
@@ -481,19 +482,18 @@ function render(p, t, bg) {
   warpHead(R.m_hair, 'hair', st, (qx, qy) => strandField('hair', p.strands, qx, qy, rollH));
   const acc = p.acc || 0;                                     // 0 머리띠, 1 핀, 2 둘 다
   R.m_hair.draw(acc === 1 || acc === 2 ? R.tex.hair_pin : R.tex.hair);
-  const rsway = Math.sin(t * 1.7 + 1.0) * 2.0;
-  // 리본 고리(튀어나온 부분): 매듭을 중심으로 살짝 돌며 흔들림 (머리 움직임에 늦게 따라옴)
-  const bth = clamp(p.rib_dx * 0.006, -0.14, 0.14) + 0.035 * Math.sin(t * 2.3 + 0.4) - rollH * 0.35;
-  const bth2 = 0.025 * Math.sin(t * 3.1 + 2.0);
+  // 리본(고리+꼬리)은 옆머리(오른쪽 옆머리 가닥)와 똑같이 흔들림: 매듭을 중심으로 돌고, 멀수록 각도를 줄여 끝은 옆머리만큼 움직임
+  const [sdx, sdy] = p.strands ? p.strands.hair[RIBBON_STRAND] : [0, 0];
+  const bth = clamp(sdx / 90, -0.35, 0.35) - rollH * 0.35;
   warpHead(R.m_headband, 'headband', st, (qx, qy) => {
     const w = sstep(300, 630, qy) * sstep(735, 790, qx);
-    let dx = (p.rib_dx + rsway + rollH * (qy - 300) * 0.45) * w, dy = p.rib_dy * w * 0.4;
+    let dx = rollH * (qy - 300) * 0.45 * w, dy = sdy * w * 0.4;
     const ux = qx - BOW_KNOT[0], uy = qy - BOW_KNOT[1], d = Math.hypot(ux, uy);
     const yc = 0.001975 * (qx - 525) ** 2 + 147;                  // 머리띠 띠 가운데 선 (왼쪽)
     const notBand = qx < 700 ? sstep(26, 40, Math.abs(qy - yc)) : 1;
-    const wb = sstep(22, 95, d) * notBand * (1 - sstep(280, 325, qy)) * sstep(585, 615, qx);
+    const wb = sstep(22, 95, d) * notBand * sstep(585, 615, qx);
     if (wb > 0) {
-      const th = bth + (qx < BOW_KNOT[0] ? bth2 : -bth2), c = Math.cos(th), s = Math.sin(th);
+      const th = bth * Math.min(1, 90 / Math.max(d, 1)), c = Math.cos(th), s = Math.sin(th);
       dx += wb * (c * ux - s * uy - ux); dy += wb * (s * ux + c * uy - uy);
     }
     return [dx, dy];
