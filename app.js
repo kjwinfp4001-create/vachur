@@ -19,6 +19,10 @@ const STRANDS = {
     [[275, 205], [380, 215], 18, 'flick'], [[840, 345], [760, 300], 18, 'flick'],
     [[583, 105], [565, 190], 14, 'ahoge'],
   ],
+  fox: [
+    [[177, 667], [231, 739], 24, 'ear'], [[343, 614], [336, 729], 24, 'ear'],
+    [[146, 789], [246, 824], 36, 'tail'], [[160, 852], [251, 834], 36, 'tail'], [[181, 884], [261, 842], 34, 'tail'],
+  ],
   backhair: [
     [[250, 547], [300, 420], 30, 'back'], [[324, 653], [350, 430], 28, 'back'], [[366, 705], [380, 450], 28, 'back'],
     [[404, 739], [410, 470], 26, 'back'], [[440, 745], [440, 480], 26, 'back'],
@@ -31,7 +35,8 @@ const STRAND_MIX = 110;                  // 이 거리 안의 가닥끼리 움�
 const STRAND_WIDE = 2.8;                 // 가닥 영향 넓이(제곱 배율)
 const STRAND_OWN = 0.6;                  // 가닥 자기 움직임 비율 (나머지는 이웃 가닥 따라감)
 const STRAND_GROUP = { side: [38, 3.2, 2.25, 39, 2.4, 1.05], bang: [45, 3.8, 1.8, 31, 1.9, 1.15],
-  flick: [60, 2.5, 0.65, 9, 0.6, 1.4], ahoge: [55, 1.8, 1.6, 22, 2.0, 1.9], back: [30, 3, 1, 16, 1, 0.85] };
+  flick: [60, 2.5, 0.65, 9, 0.6, 1.4], ahoge: [55, 1.8, 1.6, 22, 2.0, 1.9], back: [30, 3, 1, 16, 1, 0.85],
+  ear: [45, 3.8, 1.8, 13, 1.1, 1.15], tail: [36, 3, 2.3, 22, 2, 1] };
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
   backhair: [507, 450, 250, 300, 20, 7],
   head: [507, 450, 250, 300, 24, 8],
@@ -177,7 +182,7 @@ async function loadRig() {
   }
   // 머리카락은 가닥마다 따로 휘게 촘촘한 격자
   for (const [n, g] of [['hair_under', 28], ['backhair', 36], ['head', 28], ['hair', 52], ['headband', 44]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
-  { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 2, 2); }
+  { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 30, 32); }
   R.mFace = new Mesh(FX0, FY0, FW, FH, 24, 18);
   // 얼굴 합성용 캔버스
   R.fc = document.createElement('canvas');
@@ -505,7 +510,16 @@ function render(p, t, bg) {
   const fx = bx + bw * 0.48, fy = by + bh * 0.92, sq = p.bird_sq;
   const S2 = [1 + sq * 0.5, 0, -fx * sq * 0.5, 0, 1 - sq, fy * sq];
   const M2 = mmul(BM, mmul(mtr(bodyDx(fx), -p.bird_hop), mmul(mrot(p.bird_rot, fx, fy), S2)));
-  warpAffine(R.mBird, M2); R.mBird.draw(R.tex.bird);
+  { // 여우 귀·꼬리는 앞머리처럼 흔들림
+    const q = R.mBird.q, o = R.mBird.pos;
+    for (let k = 0; k < q.length; k += 2) {
+      const d = strandField('fox', p.strands, q[k], q[k + 1], 0);
+      const ux = q[k] + d[0], uy = q[k + 1] + d[1];
+      o[k] = M2[0] * ux + M2[1] * uy + M2[2];
+      o[k + 1] = M2[3] * ux + M2[4] * uy + M2[5];
+    }
+    R.mBird.draw(R.tex.bird);
+  }
 }
 
 // ------------------------------------------------------------ 움직임
