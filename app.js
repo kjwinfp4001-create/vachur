@@ -24,6 +24,8 @@ const STRANDS = {
   ],
 };
 // 무리별 [스프링 세기, 감쇠, 따라가는 정도, 최대 이동, 혼자 살랑 크기, 살랑 빠르기]
+const STRAND_MIX = 110;                  // 이 거리 안의 가닥끼리 움직임 섞기 (따로 놀면 접혀 보임)
+const STRAND_WIDE = 4;                   // 가닥 영향 넓이(제곱 배율)
 const STRAND_GROUP = { side: [38, 3.2, 2.25, 39, 2.4, 1.05], bang: [45, 3.8, 1.8, 31, 1.9, 1.15],
   flick: [60, 2.5, 0.65, 9, 0.6, 1.4], ahoge: [55, 1.8, 1.6, 22, 2.0, 1.9], back: [30, 3, 1, 16, 1, 0.85] };
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
@@ -399,8 +401,8 @@ function strandField(key, offs, X, Y, rollH) {
     const tt = ((X - root[0]) * vx + (Y - root[1]) * vy) / (vx * vx + vy * vy);
     if (tt <= 0) continue;
     const tc = tt > 1 ? 1 : tt;
-    const px = root[0] + tc * vx, py = root[1] + tc * vy;
-    const d = ((X - px) ** 2 + (Y - py) ** 2) / (wd * wd);
+    const px = root[0] + tt * vx, py = root[1] + tt * vy;            // 끝 너머로는 계속 이어지게 (끝에서 접히지 않게)
+    const d = ((X - px) ** 2 + (Y - py) ** 2) / (wd * wd * STRAND_WIDE);
     if (d > 9) continue;
     const w = Math.exp(-d) * tc ** 1.6;
     sx += w * (O[i][0] + rollH * (Y - root[1]) * 0.3);         // 갸웃하면 끝이 아래로 처짐
@@ -620,6 +622,12 @@ class Motion {
         const dx = clamp((s[0] - ax) * gain, -mx, mx) + amp * Math.sin(t * fq + ph);
         const dy = clamp((s[1] - ay) * gain * 0.6, -mx, mx) + (grp === 'ahoge' || grp === 'flick' ? amp * 0.6 * Math.sin(t * fq * 1.3 + ph) : 0);
         return [dx, dy];
+      });
+      const L = STRANDS[k], o = offs[k];
+      offs[k] = L.map(([ti]) => {
+        let sx = 0, sy = 0, sw = 0;
+        L.forEach(([tj], j) => { const w = Math.exp(-((ti[0] - tj[0]) ** 2 + (ti[1] - tj[1]) ** 2) / (STRAND_MIX * STRAND_MIX)); sx += w * o[j][0]; sy += w * o[j][1]; sw += w; });
+        return [sx / sw, sy / sw];
       });
     }
     p.strands = offs;
