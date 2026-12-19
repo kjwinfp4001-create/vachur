@@ -274,7 +274,7 @@ function composeFace(p, fs) {
     // 크게 뜨기(1 넘음) + 위를 보면 윗눈꺼풀 살짝 올라감
     wids[s] = Math.min((Math.max(0, oRaw - 1) / 0.3 + Math.max(0, -p.gaze_y) * 0.35) * sstep(0.85, 1, o), 1.2);
     // 아래를 보면 윗눈꺼풀 살짝 내려옴
-    cls[s] = clamp(1 - o + Math.max(0, p.gaze_y) * 0.12, 0, 1);
+    cls[s] = clamp(1 - o * 0.88 + Math.max(0, p.gaze_y) * 0.12, 0, 1);   // 평소 눈꺼풀 살짝 내려옴
   }
   for (const s of ['L', 'R']) {
     const e = R.eyes[s];
