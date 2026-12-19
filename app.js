@@ -166,7 +166,7 @@ async function loadRig() {
   const meta = await (await fetch('assets/meta.json')).json();
   R.meta = meta;
   const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static',
-    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'neck', 'collar', 'hair_under', 'mouth0', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
+    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'neck', 'collar', 'hair_under', 'mouth0', 'mouth_puff', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash', 'hl']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
   R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
@@ -349,7 +349,7 @@ function composeFace(p, fs) {
   const tb = [0, 1, 2, 3].map((j) => Wm.reduce((acc, w, k) => acc + w * B[k][j], 0) / tot);
   // 잔상 없이: 한 번에 한 장만 그리고, 크기·위치는 섞인 값(tb)으로 이어지게
   const S = 1 - Wm[0];
-  if (S < 0.12) ctx.drawImage(I.mouth0, mx - FX0, my - FY0);
+  if (S < 0.12) ctx.drawImage((p.puff || 0) > 0.5 ? I.mouth_puff : I.mouth0, mx - FX0, my - FY0);
   else {
     let k = 1;
     for (let i = 2; i <= 5; i++) if (Wm[i] > Wm[k]) k = i;
