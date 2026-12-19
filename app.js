@@ -1,5 +1,7 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
 const CX0 = 100, CY0 = 40, CW = 824, CH = 984;
+const HANDS = [126, 790, 773, 234];                           // 게임패드 든 손 (몸 앞, 밑은 화면 밖으로 잘림)
+let showPad = false;
 const FX0 = 296, FY0 = 410, FW = 438, FH = 320;
 const CHIN = 0.12, CHIN_Y = 600;        // 턱 12% 짧게
 const NECK = [512, 735];
@@ -166,7 +168,7 @@ async function loadRig() {
   const meta = await (await fetch('assets/meta.json')).json();
   R.meta = meta;
   const names = ['body', 'head', 'hair', 'headband', 'bird', 'brows', 'mouth_line', 'face_static',
-    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'neck', 'collar', 'hair_under', 'mouth0', 'mouth_puff', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
+    'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'hair_pin', 'neck', 'collar', 'hair_under', 'mouth0', 'mouth_puff', 'hands', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash', 'hl']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png`)));
   R.img = {}; names.forEach((n, i) => (R.img[n] = imgs[i]));
@@ -183,6 +185,8 @@ async function loadRig() {
   // 머리카락은 가닥마다 따로 휘게 촘촘한 격자
   for (const [n, g] of [['hair_under', 28], ['backhair', 36], ['head', 28], ['hair', 52], ['headband', 44]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
   { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 30, 32); }
+  R.tex.hands = makeTex(R.img.hands);
+  R.mHands = new Mesh(HANDS[0], HANDS[1], HANDS[2], HANDS[3], 14, 6);
   R.mFace = new Mesh(FX0, FY0, FW, FH, 24, 18);
   // 얼굴 합성용 캔버스
   R.fc = document.createElement('canvas');
@@ -516,6 +520,8 @@ function render(p, t, bg) {
     return [dx, dy];
   });
   if (acc === 0 || acc === 2) R.m_headband.draw(R.tex.headband);
+  // 게임패드 든 팔 (몸 앞, 여우 뒤)
+  if (showPad) { warpBody(R.mHands); R.mHands.draw(R.tex.hands); }
   // 새
   const [bx, by, bw, bh] = R.meta.parts.bird;
   const fx = bx + bw * 0.48, fy = by + bh * 0.92, sq = p.bird_sq;
@@ -928,6 +934,7 @@ $('file').onchange = (e) => {
 $('bDemo').onclick = () => { const on = src.kind !== 'demo'; stopSource(); if (on) { src.kind = 'demo'; src.t0 = performance.now(); $('bDemo').classList.add('on'); motion.recalibrate(); } };
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
 $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').classList.toggle('on', motion.puffLock); flash('볼빵빵 ' + (motion.puffLock ? '켬' : '끔')); };
+$('bPad').onclick = () => { showPad = !showPad; $('bPad').classList.toggle('on', showPad); flash('게임패드 ' + (showPad ? '켬' : '끔')); };
 $('bSmile').onclick = () => { motion.smileLock = !motion.smileLock; $('bSmile').classList.toggle('on', motion.smileLock); flash('눈웃음 고정 ' + (motion.smileLock ? '켬' : '끔')); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
 $('bBg').onclick = () => {
