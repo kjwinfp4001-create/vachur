@@ -265,9 +265,9 @@ function drawMouthProc(ctx, p, ox, oy) {
   const o = clamp(p.mouth, 0, 1), rnd = clamp(p.m_round || 0, 0, 1), wd = clamp(p.m_wide || 0, 0, 1);
   const sm = clamp(p.m_smile || 0, 0, 1), fr = clamp(p.m_frown || 0, 0, 1), sa = clamp(p.m_sa || 0, -1, 1);
   const up = clamp(p.m_up || 0, 0, 1), pr = clamp(p.m_press || 0, 0, 1), mx = clamp(p.m_x || 0, -1, 1);
-  const cx = 512 + 7 * mx - ox, yc = 664 - oy;
-  const hw = Math.max(14, ((30 - 11 * rnd) + 12 * o * (1 - rnd) + 20 * wd * (1 - rnd) + 5 * sm * (1 - rnd)) * (1 - 0.1 * pr));
-  const H = pr > 0.5 ? 1.2 : o * 56 * (1 + 0.1 * rnd) + 1.6;       // 턱이 벌어진 정도
+  const cx = 512 + 7 * mx - ox, yc = 664 - oy; const SC = 0.55;
+  const hw = SC * Math.max(14, ((30 - 11 * rnd) + 12 * o * (1 - rnd) + 20 * wd * (1 - rnd) + 5 * sm * (1 - rnd)) * (1 - 0.1 * pr));
+  const H = pr > 0.5 ? 1.2 : SC * o * 56 * (1 + 0.1 * rnd) + 1.6;       // 턱이 벌어진 정도
   const uf = 0.28 + 0.12 * rnd;                                      // 윗입술이 차지하는 비율
   const hu = H * uf + 5 * up * (1 - pr), hl = H * (1 - uf);
   const Ht = hu + hl;
