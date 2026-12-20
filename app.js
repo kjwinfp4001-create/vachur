@@ -287,7 +287,7 @@ function drawMouthProc(ctx, p, ox, oy) {
   ctx.save();
   if (closedA > 0) {
     ctx.globalAlpha *= closedA;
-    ctx.lineCap = 'round'; ctx.strokeStyle = '#9a4656'; ctx.lineWidth = 2.1 + 1.3 * pr;
+    ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(150,80,90,0.75)'; ctx.lineWidth = 1.7 + 1.1 * pr;
     const gap = 3.2 * (1 - pr), cm = (cL + cR) / 2 + 0.9;
     ctx.beginPath(); ctx.moveTo(Lx, cL); ctx.quadraticCurveTo((Lx + 2 * cx) / 3, cm + (cL - cm) * 0.08 + 0.9, cx - gap, cm); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(cx + gap, cm); ctx.quadraticCurveTo((Rx + 2 * cx) / 3, cm + (cR - cm) * 0.08 + 0.9, Rx, cR); ctx.stroke();
@@ -296,27 +296,30 @@ function drawMouthProc(ctx, p, ox, oy) {
   const openA = sstep(2.4, 4.6, Ht);
   if (openA > 0) {
     ctx.globalAlpha *= openA;
-    if (Ht > 5) { path(2.4); ctx.fillStyle = '#e0a3a8'; ctx.fill(); }   // 아랫입술 두께
+    if (Ht > 5) { ctx.save(); ctx.filter = 'blur(2.5px)'; path(3.5); ctx.fillStyle = 'rgba(150,90,95,0.28)'; ctx.fill(); ctx.restore(); path(2.2); ctx.fillStyle = 'rgba(214,150,155,0.9)'; ctx.fill(); }   // 아랫입술 두께
     path();
     const g = ctx.createLinearGradient(0, Ty, 0, By);
-    g.addColorStop(0, '#8d3b52'); g.addColorStop(1, '#b4616f');
+    g.addColorStop(0, '#74344a'); g.addColorStop(1, '#a8566a');
     ctx.fillStyle = g; ctx.fill();
     if (Ht > 7) {
       ctx.save(); path(); ctx.clip();
       const th = Math.min(Ht * 0.22, 13) * (1 - 0.55 * rnd);        // 윗니
-      ctx.fillStyle = '#e8e9ee'; ctx.beginPath(); ctx.ellipse(cx, Ty - 1, hw * 0.96, th + 1, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f0e8ea'; ctx.beginPath(); ctx.ellipse(cx, Ty - 1, hw * 0.96, th + 1, 0, 0, Math.PI * 2); ctx.fill();
       if (wd > 0.5 && Ht > 11) {                                    // 옆으로 크게 벌리면 아랫니도
         ctx.beginPath(); ctx.ellipse(cx, By + 1, hw * 0.86, Math.min(hl * 0.3, 8), 0, 0, Math.PI * 2); ctx.fill();
       }
       if (Ht > 14) {                                                // 혀: 아는 낮게, 이는 위로 올라옴, 우·오는 작게
         const tw = hw * (0.66 - 0.28 * rnd), tcy = By - hl * (0.30 + 0.12 * wd - 0.06 * o), thh = hl * (0.55 + 0.2 * wd - 0.15 * rnd);
-        ctx.fillStyle = '#e39ba0'; ctx.beginPath(); ctx.ellipse(cx, tcy + thh * 0.35, tw, thh, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#d98a96'; ctx.beginPath(); ctx.ellipse(cx, tcy + thh * 0.35, tw, thh, 0, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(160,70,85,0.5)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx, tcy - thh * 0.45); ctx.lineTo(cx, tcy + thh * 0.25); ctx.stroke();
       }
+      const sh = ctx.createLinearGradient(0, Ty, 0, By);
+      sh.addColorStop(0, 'rgba(40,10,25,0.45)'); sh.addColorStop(0.35, 'rgba(40,10,25,0)'); sh.addColorStop(1, 'rgba(40,10,25,0.12)');
+      ctx.fillStyle = sh; ctx.fillRect(Lx - 4, Ty - 4, hw * 2 + 8, Ht + 8);
       ctx.restore();
     }
     path();
-    ctx.lineJoin = 'round'; ctx.lineWidth = 2.4; ctx.strokeStyle = '#6d2b3a'; ctx.stroke();
+    ctx.lineJoin = 'round'; ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(96,40,58,0.8)'; ctx.stroke();
   }
   ctx.restore();
 }
