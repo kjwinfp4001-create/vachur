@@ -445,16 +445,18 @@ function composeFace(p, fs) {
 
 // 고개 돌리기: 둥근 머리가 도는 것처럼 — 가운데(코·입·턱)는 많이, 먼 쪽은 눌리고 가까운 쪽은 펴짐
 // 가까운 쪽 옆머리는 뒤로 물러나서 볼·귀가 드러나고, 먼 쪽 옆머리는 먼 볼을 가림
-const TURN = { head: 70, face: 73, hair: 72, headband: 68, backhair: -18 };
+const TURN = { head: 42, face: 46, hair: 44, headband: 40, backhair: -10 };
 function turnX(name, qx, qy, yaw) {
+  yaw = Math.tanh(yaw * 1.1) / 0.8;                           // 끝까지 돌려도 더 늘어나지 않게 부드럽게 멈춤
+  if (yaw > 1) yaw = 1; else if (yaw < -1) yaw = -1;
   const round = (c, R, A) => { const u = (qx - c) / R; return u > -1 && u < 1 ? A * (1 - u * u) : 0; };
   const hairX = () => {
     const near = (qx - 512) * yaw < 0;
     const ax = Math.abs(qx - 512), low = sstep(560, 640, qy);
     // 먼 쪽은 천천히 줄여서 그림이 접히지 않게
-    const side = sstep(400, 560, qy) * (near ? sstep(100 - 70 * low, 165 - 85 * low, ax) : sstep(20, 190, ax));
+    const side = sstep(300, 600, qy) * (near ? sstep(60 - 40 * low, 190 - 80 * low, ax) : sstep(20, 190, ax));
     const b = round(518, 330, TURN.hair);
-    return b + ((near ? -46 : 20) - b) * side;
+    return b + ((near ? -16 : 16) - b) * side;
   };
   if (name === 'hair') return yaw * hairX();
   if (name === 'headband') return yaw * round(518, 330, TURN.headband);
@@ -555,7 +557,7 @@ function render(p, t, bg) {
   const ntp = mapp(MN, NECK_TOP[0], NECK_TOP[1]);                    // 목 위 관절의 새 위치
   const st = {
     pivot: NECK_TOP,
-    t: [ntp[0] - NECK_TOP[0] + p.yaw * -20, ntp[1] - NECK_TOP[1] + p.pitch * 5 + p.head_y * 0.3 + HEAD_DROP],
+    t: [ntp[0] - NECK_TOP[0] + p.yaw * -10, ntp[1] - NECK_TOP[1] + p.pitch * 5 + p.head_y * 0.3 + HEAD_DROP],
     roll: p.head_roll + broll, yaw: p.yaw, pitch: p.pitch,
   };
   const rollH = p.head_roll + broll;
@@ -587,7 +589,7 @@ function render(p, t, bg) {
   const fs = clamp(view.s * view.dpr, 1, 2);
   composeFace(p, fs);
   // 얼굴: 먼 쪽 눈 좁히기 + 코 더 움직이기 + 턱
-  const qL = 0.2 * Math.abs(p.yaw), qR = qL, EC = R.eyeC;
+  const qL = 0.12 * Math.min(1, Math.abs(p.yaw)), qR = qL, EC = R.eyeC;
   warpHead(R.mFace, 'face', st, (qx, qy) => {
     let dx = 0;
     if (qL > 0) dx -= qL * (qx - EC.L[0]) * Math.exp(-(((qx - EC.L[0]) / 75) ** 2) - (((qy - EC.L[1]) / 60) ** 2));
