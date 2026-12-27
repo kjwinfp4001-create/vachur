@@ -10,7 +10,7 @@ const HEAD_DROP = 13;                    // 목 25% 짧게: 머리 전체를 아
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 const RIBBON_STRAND = 9;                 // 리본이 따라 흔들릴 옆머리 가닥
 const BOW_KNOT = [701, 207];             // 리본 매듭 (고리 흔들림 중심)
-const BODY_TURN = 16;                    // 몸 돌리기 최대 이동(px)
+const BODY_TURN = 24;                    // 몸 돌리기 최대 이동(px)
 // 머리카락 가닥 [끝, 뿌리, 굵기, 무리]
 const STRANDS = {
   hair: [
@@ -443,6 +443,31 @@ function composeFace(p, fs) {
   if (!R.texFace) R.texFace = makeTex(c); else updateTex(R.texFace, c);
 }
 
+// 고개 돌리기: 둥근 머리가 도는 것처럼 — 가운데(코·입·턱)는 많이, 먼 쪽은 눌리고 가까운 쪽은 펴짐
+// 가까운 쪽 옆머리는 뒤로 물러나서 볼·귀가 드러나고, 먼 쪽 옆머리는 먼 볼을 가림
+const TURN = { head: 70, face: 73, hair: 72, headband: 68, backhair: -18 };
+function turnX(name, qx, qy, yaw) {
+  const round = (c, R, A) => { const u = (qx - c) / R; return u > -1 && u < 1 ? A * (1 - u * u) : 0; };
+  const hairX = () => {
+    const near = (qx - 512) * yaw < 0;
+    const side = sstep(400, 560, qy) * sstep(100 - 70 * sstep(560, 640, qy), 165 - 85 * sstep(560, 640, qy), Math.abs(qx - 512));
+    const b = round(518, 330, TURN.hair);
+    return b + ((near ? -46 : 20) - b) * side;
+  };
+  if (name === 'hair') return yaw * hairX();
+  if (name === 'headband') return yaw * round(518, 330, TURN.headband);
+  if (name === 'backhair') {                                  // 정수리·더듬이 머리는 앞머리와 같이, 아래는 반대로
+    const w = 1 - sstep(190, 430, qy), b = round(507, 340, TURN.backhair);
+    return yaw * (w > 0 ? b + (hairX() - b) * w : b);
+  }
+  return yaw * round(507, 250, TURN[name]);
+}
+function backStrand(p, qx, qy, rollH) {
+  const w = 1 - sstep(190, 430, qy), b = strandField('backhair', p.strands, qx, qy, rollH);
+  if (w <= 0) return b;
+  const h = strandField('hair', p.strands, qx, qy, rollH);
+  return [b[0] + (h[0] - b[0]) * w, b[1] + (h[1] - b[1]) * w];
+}
 function warpHead(mesh, name, st, extra) {
   const [cx, cy, rx, ry, ax, ay] = HEADL[name];
   const ca = Math.cos(st.roll), sa = Math.sin(st.roll);
@@ -451,15 +476,11 @@ function warpHead(mesh, name, st, extra) {
   const chin = name === 'head' || name === 'face';
   for (let k = 0; k < q.length; k += 2) {
     const qx = q[k], qy = q[k + 1];
-    // 좌우 돌리기: 원기둥처럼 (같은 세로줄은 위아래 상관없이 같이 움직임 -> 턱·볼선도 이목구비와 같이 돎)
-    let fx = 1 - ((qx - cx) / rx) ** 2;
-    fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
-    fx = fx * (2 - fx) * sstep(cy - ry - 40, cy - ry + 90, qy) * (1 - sstep(cy + ry, cy + ry + 70, qy));
     // 위아래 끄덕: 공처럼
     let f = 1 - ((qx - cx) / rx) ** 2 - ((qy - cy) / ry) ** 2;
     f = f < 0 ? 0 : f > 1 ? 1 : f;
     f = f * (2 - f);
-    let x = qx + fx * st.yaw * ax, y = qy + f * st.pitch * ay;
+    let x = qx + turnX(name, qx, qy, st.yaw), y = qy + f * st.pitch * ay;
     if (extra) { const e = extra(qx, qy); x += e[0]; y += e[1]; }
     if (chin && qy > CHIN_Y) y -= CHIN * (qy - CHIN_Y) * sstep(CHIN_Y, CHIN_Y + 40, qy);
     const dx = x - px, dy = y - py;
@@ -532,16 +553,16 @@ function render(p, t, bg) {
   const ntp = mapp(MN, NECK_TOP[0], NECK_TOP[1]);                    // 목 위 관절의 새 위치
   const st = {
     pivot: NECK_TOP,
-    t: [ntp[0] - NECK_TOP[0] + p.yaw * 3, ntp[1] - NECK_TOP[1] + p.pitch * 5 + p.head_y * 0.3 + HEAD_DROP],
+    t: [ntp[0] - NECK_TOP[0] + p.yaw * -20, ntp[1] - NECK_TOP[1] + p.pitch * 5 + p.head_y * 0.3 + HEAD_DROP],
     roll: p.head_roll + broll, yaw: p.yaw, pitch: p.pitch,
   };
   const rollH = p.head_roll + broll;
   // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
   // 밑머리: 가닥이 벌어지거나 반동으로 흔들려도 빈틈이 안 보이게
   if (SHOW_BACKHAIR) {
-    warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = strandField('backhair', p.strands, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
+    warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = backStrand(p, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
     R.m_hair_under.draw(R.tex.hair_under);
-    warpHead(R.m_backhair, 'backhair', st, (qx, qy) => strandField('backhair', p.strands, qx, qy, rollH));
+    warpHead(R.m_backhair, 'backhair', st, (qx, qy) => backStrand(p, qx, qy, rollH));
     R.m_backhair.draw(R.tex.backhair);
   }
   warpBody(R.mBody); R.mBody.draw(R.tex.body);
@@ -564,7 +585,7 @@ function render(p, t, bg) {
   const fs = clamp(view.s * view.dpr, 1, 2);
   composeFace(p, fs);
   // 얼굴: 먼 쪽 눈 좁히기 + 코 더 움직이기 + 턱
-  const qL = 0.22 * Math.max(0, p.yaw), qR = 0.22 * Math.max(0, -p.yaw), EC = R.eyeC;
+  const qL = 0.2 * Math.abs(p.yaw), qR = qL, EC = R.eyeC;
   warpHead(R.mFace, 'face', st, (qx, qy) => {
     let dx = 0;
     if (qL > 0) dx -= qL * (qx - EC.L[0]) * Math.exp(-(((qx - EC.L[0]) / 75) ** 2) - (((qy - EC.L[1]) / 60) ** 2));
