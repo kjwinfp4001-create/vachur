@@ -450,7 +450,9 @@ function turnX(name, qx, qy, yaw) {
   const round = (c, R, A) => { const u = (qx - c) / R; return u > -1 && u < 1 ? A * (1 - u * u) : 0; };
   const hairX = () => {
     const near = (qx - 512) * yaw < 0;
-    const side = sstep(400, 560, qy) * sstep(100 - 70 * sstep(560, 640, qy), 165 - 85 * sstep(560, 640, qy), Math.abs(qx - 512));
+    const ax = Math.abs(qx - 512), low = sstep(560, 640, qy);
+    // 먼 쪽은 천천히 줄여서 그림이 접히지 않게
+    const side = sstep(400, 560, qy) * (near ? sstep(100 - 70 * low, 165 - 85 * low, ax) : sstep(20, 190, ax));
     const b = round(518, 330, TURN.hair);
     return b + ((near ? -46 : 20) - b) * side;
   };
