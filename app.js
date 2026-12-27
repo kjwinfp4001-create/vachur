@@ -42,9 +42,9 @@ const STRAND_GROUP = { side: [38, 3.2, 2.25, 39, 2.4, 1.05], bang: [45, 3.8, 1.8
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
   backhair: [507, 450, 250, 300, 20, 7],
   head: [507, 450, 250, 300, 24, 8],
-  face: [507, 450, 250, 300, 32, 20],
-  hair: [518, 360, 330, 400, 38, 17],
-  headband: [515, 330, 340, 380, 28, 8],
+  face: [507, 450, 250, 300, 29, 19],
+  hair: [518, 360, 330, 400, 33, 14],
+  headband: [515, 330, 340, 380, 24, 6],
 };
 const MODEL_URLS = ['./face_landmarker.task',
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'];
@@ -71,7 +71,7 @@ function loadImg(src, cors) {
 
 // ------------------------------------------------------------ WebGL
 const canvas = $('view');
-const glOpts = { premultipliedAlpha: true, alpha: true, antialias: true, stencil: true, preserveDrawingBuffer: true };
+const glOpts = { premultipliedAlpha: true, alpha: true, antialias: true, preserveDrawingBuffer: true };
 let gl = canvas.getContext('webgl2', glOpts);
 const GL2 = !!gl;
 if (!gl) gl = canvas.getContext('webgl', glOpts) || canvas.getContext('experimental-webgl', glOpts);
@@ -84,77 +84,15 @@ function shader(type, src) {
 }
 const prog = gl.createProgram();
 gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
-attribute vec2 a_pos; attribute vec2 a_uv; attribute vec2 a_q;
-varying vec2 v_uv; varying vec2 v_n; uniform vec4 u_view; uniform vec4 u_sph; uniform vec2 u_off;
-void main(){ vec2 n=(a_pos+u_off-u_view.xy)/u_view.zw; gl_Position=vec4(n.x*2.0-1.0,1.0-n.y*2.0,0.0,1.0); v_uv=a_uv; v_n=(a_q-u_sph.xy)/u_sph.zw; }`));
-// u_mode 0: 그대로, 1: 입체 조명, 2: 드리운 그림자(곱하기)
+attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv; uniform vec4 u_view;
+void main(){ vec2 n=(a_pos-u_view.xy)/u_view.zw; gl_Position=vec4(n.x*2.0-1.0,1.0-n.y*2.0,0.0,1.0); v_uv=a_uv; }`));
 gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
-precision mediump float; varying vec2 v_uv; varying vec2 v_n;
-uniform sampler2D u_tex; uniform float u_mode; uniform float u_k; uniform vec2 u_turn; uniform vec2 u_px;
-uniform vec3 u_tint; uniform vec4 u_edge; uniform float u_cut;
-void main(){
-  if(u_mode>1.5){ float a=texture2D(u_tex,v_uv,3.0).a*u_k; gl_FragColor=vec4(mix(vec3(1.0),u_tint,a),1.0); return; }
-  vec4 c=texture2D(u_tex,v_uv);
-  if(c.a<u_cut) discard;
-  if(u_mode>0.5){
-    vec2 d=v_n+u_turn; float r=dot(d,d); if(r>0.98){ d*=sqrt(0.98/r); r=0.98; }
-    vec3 n=vec3(d,sqrt(1.0-r));
-    vec3 L=vec3(-0.46,-0.50,0.73);
-    float lit=smoothstep(-0.10,0.80,dot(n,L));
-    vec3 m=mix(u_tint,vec3(1.035,1.025,1.02),lit);
-    // 가장자리: 빛 반대쪽은 어둡게(두께), 빛 쪽은 밝은 테두리
-    float up=mix(1.0,1.0-smoothstep(0.05,0.32,v_n.y),step(0.01,u_edge.z));   // 앞머리 안쪽 잘린 면에는 테두리 안 넣기
-    float back=1.0-texture2D(u_tex,v_uv+vec2(11.0,13.0)*u_px,3.0).a;
-    m*=mix(vec3(1.0),u_tint,back*u_edge.x*up);
-    vec3 col=c.rgb*mix(vec3(1.0),m,u_k);
-    float rim=1.0-texture2D(u_tex,v_uv-vec2(3.2,3.6)*u_px,1.0).a;
-    col+=vec3(0.80,0.72,1.0)*rim*c.a*u_edge.y*u_k*up;
-    // 머리 윤기: 고개를 돌리면 같이 미끄러짐
-    float lum=dot(c.rgb,vec3(0.4,0.4,0.2));
-    float sp=pow(max(dot(n,normalize(vec3(-0.30,-0.52,0.80))),0.0),22.0);
-    col+=vec3(0.75,0.62,1.0)*sp*(0.25+lum*2.2)*c.a*u_edge.z*u_k;
-    c.rgb=min(col,vec3(c.a));
-  }
-  gl_FragColor=c;
-}`));
+precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex;
+void main(){ gl_FragColor=texture2D(u_tex,v_uv); }`));
 gl.linkProgram(prog);
 gl.useProgram(prog);
 const aPos = gl.getAttribLocation(prog, 'a_pos');
 const aUV = gl.getAttribLocation(prog, 'a_uv');
-const aQ = gl.getAttribLocation(prog, 'a_q');
-const U = {};
-for (const n of ['mode', 'k', 'turn', 'px', 'tint', 'edge', 'cut', 'sph', 'off']) U[n] = gl.getUniformLocation(prog, 'u_' + n);
-let DEEP = true;                                            // 입체 느낌 켬/끔
-const DEEP_K = 1.0;
-// 층마다 빛 받는 둥근 모양 [중심x, 중심y, 반경x, 반경y], 그늘 색, [두께 그늘, 테두리 빛, 윤기]
-const LIT = {
-  head: { sph: [510, 470, 330, 400], tint: [0.93, 0.80, 0.83], edge: [0.55, 0, 0] },
-  face: { sph: [510, 470, 330, 400], tint: [0.93, 0.80, 0.83], edge: [0, 0, 0] },
-  hair: { sph: [515, 400, 330, 350], tint: [0.60, 0.54, 0.78], edge: [0.55, 0.34, 0.30] },
-  back: { sph: [515, 400, 330, 350], tint: [0.50, 0.44, 0.68], edge: [0.5, 0.2, 0] },
-  body: { sph: [512, 960, 400, 420], tint: [0.68, 0.60, 0.80], edge: [0.55, 0.28, 0] },
-  neck: { sph: [512, 960, 400, 420], tint: [0.68, 0.60, 0.80], edge: [0, 0, 0] },
-  fox: { sph: [262, 775, 150, 165], tint: [0.74, 0.66, 0.86], edge: [0.5, 0.30, 0] },
-};
-function lit(name, turn, mark) {                             // mark: 그림자 받을 곳 번호 (스텐실)
-  const L = LIT[name];
-  gl.uniform1f(U.mode, DEEP ? 1 : 0); gl.uniform1f(U.k, DEEP_K);
-  gl.uniform4f(U.sph, ...L.sph); gl.uniform3f(U.tint, ...L.tint); gl.uniform4f(U.edge, ...L.edge, 0);
-  gl.uniform2f(U.turn, turn[0], turn[1]);
-  if (DEEP && mark) { gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, mark, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); gl.uniform1f(U.cut, 0.02); }
-}
-function unlit() { gl.uniform1f(U.mode, 0); gl.uniform1f(U.cut, 0); gl.disable(gl.STENCIL_TEST); }
-// 어떤 층의 실루엣을 밀어서 mark 영역 위에만 부드러운 그림자로
-function castShadow(mesh, tex, dx, dy, k, tint, mark) {
-  if (!DEEP) return;
-  gl.uniform1f(U.mode, 2); gl.uniform1f(U.cut, 0); gl.uniform1f(U.k, k); gl.uniform3f(U.tint, ...tint); gl.uniform2f(U.off, dx, dy);
-  gl.enable(gl.STENCIL_TEST); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-  gl.stencilFunc(mark ? gl.EQUAL : gl.NOTEQUAL, mark, 255);
-  gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE);
-  mesh.draw(tex);
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.uniform2f(U.off, 0, 0); unlit();
-}
 gl.uniform4f(gl.getUniformLocation(prog, 'u_view'), CX0, CY0, CW, CH);
 gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
 gl.enable(gl.BLEND);
@@ -202,9 +140,6 @@ class Mesh {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
     this.ub = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.ub);
     gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
-    this.qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.qb);
-    gl.bufferData(gl.ARRAY_BUFFER, this.q, gl.STATIC_DRAW);
-    this.wh = [w, h];
     this.pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.pb);
     gl.bufferData(gl.ARRAY_BUFFER, this.pos.byteLength, gl.DYNAMIC_DRAW);
   }
@@ -214,9 +149,6 @@ class Mesh {
     gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.ub);
     gl.enableVertexAttribArray(aUV); gl.vertexAttribPointer(aUV, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.qb);
-    gl.enableVertexAttribArray(aQ); gl.vertexAttribPointer(aQ, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform2f(U.px, 1 / this.wh[0], 1 / this.wh[1]);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ib);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.drawElements(gl.TRIANGLES, this.n, gl.UNSIGNED_SHORT, 0);
@@ -511,22 +443,6 @@ function composeFace(p, fs) {
   if (!R.texFace) R.texFace = makeTex(c); else updateTex(R.texFace, c);
 }
 
-// 뒷머리 위쪽(정수리·더듬이 머리)은 앞머리와 똑같이 움직여서 두 겹으로 안 보이게
-const backTop = (qy) => 1 - sstep(190, 430, qy);
-function headShift(name, st, qx, qy) {
-  const [cx, cy, rx, ry, ax, ay] = HEADL[name];
-  let fx = clamp(1 - ((qx - cx) / rx) ** 2, 0, 1);
-  fx = fx * (2 - fx) * sstep(cy - ry - 40, cy - ry + 90, qy) * (1 - sstep(cy + ry, cy + ry + 70, qy));
-  let f = clamp(1 - ((qx - cx) / rx) ** 2 - ((qy - cy) / ry) ** 2, 0, 1);
-  f = f * (2 - f);
-  return [fx * st.yaw * ax, f * st.pitch * ay];
-}
-function backStrand(p, qx, qy, rollH) {
-  const w = backTop(qy), b = strandField('backhair', p.strands, qx, qy, rollH);
-  if (w <= 0) return b;
-  const h = strandField('hair', p.strands, qx, qy, rollH);
-  return [b[0] + (h[0] - b[0]) * w, b[1] + (h[1] - b[1]) * w];
-}
 function warpHead(mesh, name, st, extra) {
   const [cx, cy, rx, ry, ax, ay] = HEADL[name];
   const ca = Math.cos(st.roll), sa = Math.sin(st.roll);
@@ -544,7 +460,6 @@ function warpHead(mesh, name, st, extra) {
     f = f < 0 ? 0 : f > 1 ? 1 : f;
     f = f * (2 - f);
     let x = qx + fx * st.yaw * ax, y = qy + f * st.pitch * ay;
-    if (name === 'backhair') { const w = backTop(qy); if (w > 0) { const h = headShift('hair', st, qx, qy); x += (qx + h[0] - x) * w; y += (qy + h[1] - y) * w; } }
     if (extra) { const e = extra(qx, qy); x += e[0]; y += e[1]; }
     if (chin && qy > CHIN_Y) y -= CHIN * (qy - CHIN_Y) * sstep(CHIN_Y, CHIN_Y + 40, qy);
     const dx = x - px, dy = y - py;
@@ -596,8 +511,7 @@ function strandField(key, offs, X, Y, rollH) {
 function render(p, t, bg) {
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(bg[0], bg[1], bg[2], bg[3]);
-  gl.disable(gl.STENCIL_TEST); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-  const HT = [p.yaw * 0.30 + p.head_roll * 0.5, p.pitch * 0.22], BT = [(p.body_yaw || 0) * 0.22, 0];   // 돌린 만큼 빛 받는 면이 바뀜
+  gl.clear(gl.COLOR_BUFFER_BIT);
   // 몸
   const broll = p.body_roll;
   const sc = 1 + 0.0045 * p.breath;
@@ -625,12 +539,12 @@ function render(p, t, bg) {
   // 뒷머리 (머리 뒤, 반대쪽으로 살짝 + 끝 흔들림)
   // 밑머리: 가닥이 벌어지거나 반동으로 흔들려도 빈틈이 안 보이게
   if (SHOW_BACKHAIR) {
-    warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = backStrand(p, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
-    lit('back', HT); R.m_hair_under.draw(R.tex.hair_under);
-    warpHead(R.m_backhair, 'backhair', st, (qx, qy) => backStrand(p, qx, qy, rollH));
-    R.m_backhair.draw(R.tex.backhair); unlit();
+    warpHead(R.m_hair_under, 'backhair', st, (qx, qy) => { const d = strandField('backhair', p.strands, qx, qy, rollH); return [d[0] * 0.5, d[1] * 0.5]; });
+    R.m_hair_under.draw(R.tex.hair_under);
+    warpHead(R.m_backhair, 'backhair', st, (qx, qy) => strandField('backhair', p.strands, qx, qy, rollH));
+    R.m_backhair.draw(R.tex.backhair);
   }
-  warpBody(R.mBody); lit('body', BT, 2); R.mBody.draw(R.tex.body); lit('neck', BT, 2);
+  warpBody(R.mBody); R.mBody.draw(R.tex.body);
   // 목: 곧게 기울고, 맨 아래 옷깃 근처만 살처럼 살짝 이어짐
   {
     const q = R.mNeck.q, o = R.mNeck.pos;
@@ -642,15 +556,11 @@ function render(p, t, bg) {
       o[k] = bx + (nx - bx) * w; o[k + 1] = by + (ny - by) * w;
     }
     R.mNeck.draw(R.tex.neck);
-    warpBody(R.mCollar); R.mCollar.draw(R.tex.collar); unlit();
+    warpBody(R.mCollar); R.mCollar.draw(R.tex.collar);
   }
   const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
   warpHead(R.m_head, 'head', st, (qx, qy) => { const d = puffD(qx, qy, cheekAmt(p)); return [d[0], d[1] + jaw * sstep(675, 730, qy)]; });
-  warpHead(R.m_hair, 'hair', st, (qx, qy) => strandField('hair', p.strands, qx, qy, rollH));
-  // 머리가 목·어깨에 드리우는 그림자
-  castShadow(R.m_head, R.tex.head, 7 + p.yaw * 6, 36 - p.pitch * 8, 0.75, [0.72, 0.56, 0.66], 2);
-  castShadow(R.m_hair, R.tex.hair, 9 + p.yaw * 6, 14, 0.5, [0.62, 0.52, 0.72], 2);
-  lit('head', HT, 1); R.m_head.draw(R.tex.head); unlit();
+  R.m_head.draw(R.tex.head);
   const fs = clamp(view.s * view.dpr, 1, 2);
   composeFace(p, fs);
   // 얼굴: 먼 쪽 눈 좁히기 + 코 더 움직이기 + 턱
@@ -663,12 +573,11 @@ function render(p, t, bg) {
     const d = puffD(qx, qy, cheekAmt(p));
     return [dx + d[0], d[1] + jaw * sstep(675, 730, qy)];
   });
-  lit('face', HT); R.mFace.draw(R.texFace); unlit();
-  // 앞머리가 얼굴에 드리우는 그림자 (고개를 돌리면 머리카락과 얼굴 사이 틈이 달라짐)
-  castShadow(R.m_hair, R.tex.hair, 6 + p.yaw * 7, 13 - p.pitch * 5, 0.60, [0.88, 0.68, 0.74], 1);
+  R.mFace.draw(R.texFace);
   // 앞머리 (가닥마다 따로, 눈 위 가운데는 덜 움직이게)
+  warpHead(R.m_hair, 'hair', st, (qx, qy) => strandField('hair', p.strands, qx, qy, rollH));
   const acc = p.acc || 0;                                     // 0 머리띠, 1 핀, 2 둘 다
-  lit('hair', HT, 3); R.m_hair.draw(acc === 1 || acc === 2 ? R.tex.hair_pin : R.tex.hair);
+  R.m_hair.draw(acc === 1 || acc === 2 ? R.tex.hair_pin : R.tex.hair);
   // 리본: 꼬리는 옆머리 가닥처럼 끝으로 갈수록 크게 흔들리고, 고리는 매듭을 중심으로 아주 살짝만 돎
   const [sdx, sdy] = p.strands ? p.strands.hair[RIBBON_STRAND] : [0, 0];
   const bth = clamp(sdx / 90 * 0.22, -0.08, 0.08) - rollH * 0.1;
@@ -684,9 +593,8 @@ function render(p, t, bg) {
     return [dx, dy];
   });
   if (acc === 0 || acc === 2) R.m_headband.draw(R.tex.headband);
-  unlit();
   // 게임패드 든 팔 (몸 앞, 여우 뒤)
-  if (showPad) { warpBody(R.mHands); castShadow(R.mHands, R.tex.hands, 7, 12, 0.5, [0.62, 0.52, 0.72], 0); lit('body', BT, 4); R.mHands.draw(R.tex.hands); unlit(); }
+  if (showPad) { warpBody(R.mHands); R.mHands.draw(R.tex.hands); }
   // 새
   const [bx, by, bw, bh] = R.meta.parts.bird;
   const fx = bx + bw * 0.48, fy = by + bh * 0.92, sq = p.bird_sq;
@@ -700,8 +608,7 @@ function render(p, t, bg) {
       o[k] = M2[0] * ux + M2[1] * uy + M2[2];
       o[k + 1] = M2[3] * ux + M2[4] * uy + M2[5];
     }
-    castShadow(R.mBird, R.tex.bird, 9, 11, 0.5, [0.60, 0.50, 0.72], 0);
-    lit('fox', BT); R.mBird.draw(R.tex.bird); unlit();
+    R.mBird.draw(R.tex.bird);
   }
 }
 
@@ -1113,7 +1020,6 @@ $('bDemo').onclick = () => { const on = src.kind !== 'demo'; stopSource(); if (o
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
 $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').classList.toggle('on', motion.puffLock); flash('볼빵빵 ' + (motion.puffLock ? '켬' : '끔')); };
 $('bMouth').onclick = () => { MOUTH_PROC = !MOUTH_PROC; $('bMouth').classList.toggle('on', MOUTH_PROC); flash(MOUTH_PROC ? '입: 자유 모양' : '입: 그림 6장'); };
-$('bDeep').onclick = () => { DEEP = !DEEP; $('bDeep').classList.toggle('on', DEEP); flash('입체 ' + (DEEP ? '켬' : '끔')); };
 $('bPad').onclick = () => { showPad = !showPad; $('bPad').classList.toggle('on', showPad); flash('게임패드 ' + (showPad ? '켬' : '끔')); };
 $('bSmile').onclick = () => { motion.smileLock = !motion.smileLock; $('bSmile').classList.toggle('on', motion.smileLock); flash('눈웃음 고정 ' + (motion.smileLock ? '켬' : '끔')); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
