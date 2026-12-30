@@ -36,14 +36,15 @@ const STRANDS = {
 const STRAND_MIX = 110;                  // 이 거리 안의 가닥끼리 움직임 섞기 (따로 놀면 접혀 보임)
 const STRAND_WIDE = 2.8;                 // 가닥 영향 넓이(제곱 배율)
 const STRAND_OWN = 0.6;                  // 가닥 자기 움직임 비율 (나머지는 이웃 가닥 따라감)
-const STRAND_GROUP = { side: [38, 3.2, 2.25, 39, 2.4, 1.05], bang: [45, 3.8, 1.8, 31, 1.9, 1.15],
-  flick: [60, 2.5, 0.65, 9, 0.6, 1.4], ahoge: [55, 1.8, 1.6, 22, 2.0, 1.9], bang2: [40, 3.4, 1.9, 32, 2.1, 1.08], back: [30, 3, 1, 16, 1, 0.85], backout: [34, 3.1, 1.9, 34, 2.2, 0.95],
+const STRAND_GROUP = { side: [52, 5.2, 1.15, 20, 1.5, 1.05], bang: [60, 6, 0.8, 11, 1.0, 1.15], bang2: [55, 5.6, 0.95, 14, 1.2, 1.08],
+  flick: [60, 3.5, 0.5, 7, 0.5, 1.4], ahoge: [55, 2.2, 1.5, 20, 1.8, 1.9], back: [48, 5, 0.8, 12, 0.8, 0.85], backout: [50, 5, 1.05, 18, 1.4, 0.95],
   ear: [45, 3.8, 1.8, 13, 1.1, 1.15], tail: [36, 3, 2.3, 22, 2, 1] };
 const HEADL = {               // 중심x, 중심y, 반경x, 반경y, 좌우 이동, 상하 이동
-  backhair: [512, 460, 250, 300, 14, 6],
-  head: [512, 460, 250, 300, 24, 8],
-  face: [512, 460, 250, 300, 29, 19],
-  hair: [518, 370, 330, 400, 33, 14],
+  // 얼굴과 머리카락이 같은 둥근 머리 위에 있는 것처럼: 중심·크기를 똑같이, 이동량은 아주 조금만 다르게
+  backhair: [512, 460, 330, 400, 21, 9],
+  head: [512, 460, 330, 400, 26, 11],
+  face: [512, 460, 330, 400, 29, 16],
+  hair: [512, 460, 330, 400, 28, 12],
 };
 const HAIR_FRONT = ['h_crown', 'h_sideL', 'h_sideR', 'h_bangL', 'h_bangR', 'h_bangC'];
 const HAIR_KEY = { h_crown: 'crown', h_sideL: 'sideL', h_sideR: 'sideR', h_bangL: 'bangL', h_bangR: 'bangR', h_bangC: 'bangC' };
@@ -497,7 +498,7 @@ function strandField(key, offs, X, Y, rollH) {
     const d = ((X - px) ** 2 + (Y - py) ** 2) / (wd * wd * STRAND_WIDE);
     if (d > 9) continue;
     const w = Math.exp(-d) * tc ** 1.6;
-    sx += w * (O[i][0] + rollH * (Y - root[1]) * 0.3);         // 갸웃하면 끝이 아래로 처짐
+    sx += w * (O[i][0] + rollH * (Y - root[1]) * 0.15);         // 갸웃하면 끝이 아래로 처짐
     sy += w * O[i][1]; sw += w;
   }
   const n = Math.max(1, sw);
@@ -647,7 +648,6 @@ class Motion {
     this.hair = [0, 0, 0, 0]; this.rib = [0, 0, 0, 0];
     this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
     this.puffLock = false;                                   // 볼빵빵 고정
-    this.smileLock = false;                                  // 눈웃음 고정
     this.eyeV = { eye_L: 0, eye_R: 0 }; this.hl = [0, 0, 0, 0];
     this.voice = null;                                       // [크기, 오, 이] 마이크
     this.sp = null;                                          // 가닥마다 스프링
@@ -706,7 +706,7 @@ class Motion {
         brow: clamp((raw.brow - n.brow) * 2.2, -0.6, 1),
         mouth: Math.max(sstep(0.04, 0.42, raw.jaw), sstep(0.012, 0.11, raw.mg)),
         eye_L: oL, eye_R: oR,
-        smile_eye: sstep(0.35, 0.75, sg1.smile) * (1 - wink) * (1 - 0.8 * sg1.jo * (1 - sg1.lift)),   // 윙크할 땐 눈웃음 끔
+        smile_eye: 0,
         m_smile: sstep(0.15, 0.7, sg1.smile),
         m_frown: sstep(0.15, 0.6, raw.frown || 0),
         m_x: clamp((raw.mx || 0) * 2.2, -1, 1) * sg,
@@ -721,7 +721,6 @@ class Motion {
     const w = this.trackW, tgt = {};
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
     if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
-    if (this.smileLock) tgt.smile_eye = 1;
     tgt.puff = this.puffLock ? 1 : 0;
     if (this.puffLock) { tgt.mouth = 0; tgt.m_round = 0; tgt.m_wide = 0; tgt.m_smile = 0; tgt.m_frown = 0; tgt.m_up = 0; tgt.m_press = 0; }
     // 마이크: 카메라 입과 목소리 입 중 큰 쪽
@@ -1171,7 +1170,6 @@ $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').clas
 $('bMouth').onclick = () => { MOUTH_PROC = !MOUTH_PROC; $('bMouth').classList.toggle('on', MOUTH_PROC); flash(MOUTH_PROC ? '입: 자유 모양' : '입: 그림 6장'); };
 $('bFull').onclick = () => { fullBody = !fullBody; $('bFull').classList.toggle('on', fullBody); flash(fullBody ? '전신 보기' : '상반신 보기'); };
 $('bPad').onclick = () => { showPad = !showPad; $('bPad').classList.toggle('on', showPad); flash('게임패드 ' + (showPad ? '켬' : '끔')); };
-$('bSmile').onclick = () => { motion.smileLock = !motion.smileLock; $('bSmile').classList.toggle('on', motion.smileLock); flash('눈웃음 고정 ' + (motion.smileLock ? '켬' : '끔')); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
 $('bBg').onclick = () => {
   bgIdx = (bgIdx + 1) % BGS.length; $('bBg').textContent = '배경: ' + BGS[bgIdx][0];
@@ -1310,7 +1308,7 @@ function statusText(now) {
   if (now < flashUntil) return flashMsg;
   if (lmLoading) return statusMsg;
   if (src.kind === 'none') return '대기 중 — 📷 카메라 켜기, 🧪 샘플 얼굴 시험, ▶ 자동 데모 중 하나를 눌러 보세요';
-  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 눈웃음 → 윙크·깜빡 → 위 보기 → 깜짝)';
+  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 웃기 → 윙크·깜빡 → 위 보기 → 깜짝)';
   if (!landmarker) return statusMsg;
   const who = { camera: '카메라', image: '사진(시뮬)', video: '영상' }[src.kind];
   if (latest && now - latestT < 600) return `✅ 추적 중 — ${who} · ${trackFps.toFixed(0)}fps · ${delegateUsed === 'GPU' ? 'GPU' : 'CPU'}`
