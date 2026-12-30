@@ -38,6 +38,7 @@
   <button id="bFile">🖼 사진·영상 넣기</button>
   <button id="bDemo">▶ 자동 데모</button>
   <button id="bMic">🎤 마이크 립싱크</button>
+  <button id="bFace">🙂 내 얼굴 맞추기</button>
   <button id="bCenter">🎯 정면 맞추기</button>
   <button id="bSmile">😊 눈웃음</button>
   <button id="bPuff">🐹 볼빵빵</button>
@@ -56,5 +57,11 @@
 <input type="file" id="file" accept="image/*,video/*">
 <video id="video" playsinline muted style="display:none"></video>
 <script type="module" src="app.js"></script>
+<div id="fc" style="display:none;position:fixed;left:50%;top:14%;transform:translateX(-50%);width:min(86vw,360px);box-sizing:border-box;padding:16px 18px;border-radius:16px;background:rgba(24,18,38,.92);color:#fff;text-align:center;z-index:50;pointer-events:none;font-family:inherit">
+  <div id="fcN" style="font-size:13px;opacity:.7"></div>
+  <div id="fcT" style="font-size:21px;font-weight:700;margin:6px 0"></div>
+  <div id="fcS" style="font-size:15px;opacity:.9"></div>
+  <div style="height:8px;border-radius:4px;background:rgba(255,255,255,.18);margin-top:12px;overflow:hidden"><div id="fcB" style="height:100%;width:0;background:#b58cff"></div></div>
+</div>
 </body>
 </html>

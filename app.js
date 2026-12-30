@@ -787,9 +787,98 @@ class Motion {
 
 // ------------------------------------------------------------ 얼굴 특징 (거울 좌표)
 const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+// ------------------------------------------------------------ 내 얼굴 맞추기 (표정 재기)
+const EKEYS = ['earL', 'earR', 'blinkL', 'blinkR'], SKEYS = ['smile', 'cornerY', 'mouthW', 'stretch', 'jaw', 'mg'];
+const SCALE = { blinkL: 0.6, blinkR: 0.6, smile: 0.45, cornerY: 0.06, mouthW: 0.09, stretch: 0.5, jaw: 0.4, mg: 0.09 };
+// x를 두 표정(u, v)의 섞임으로 풀기: x ≈ a·u + b·v
+function mix2(x, u, v) {
+  let uu = 1e-6, vv = 1e-6, uv = 0, xu = 0, xv = 0;
+  for (let i = 0; i < x.length; i++) { uu += u[i] * u[i]; vv += v[i] * v[i]; uv += u[i] * v[i]; xu += x[i] * u[i]; xv += x[i] * v[i]; }
+  uu *= 1.02; vv *= 1.02;
+  const D = uu * vv - uv * uv;
+  return { a: (xu * vv - xv * uv) / D, b: (xv * uu - xu * uv) / D, cos: uv / Math.sqrt(uu * vv) };
+}
+const eyeVec = (r, o) => [(o.earL - r.earL) / o.earL, (o.earR - r.earR) / o.earR, (r.blinkL - o.blinkL) * SCALE.blinkL, (r.blinkR - o.blinkR) * SCALE.blinkR];
+const smVec = (r, o) => SKEYS.map((k) => ((r[k] || 0) - o[k]) / SCALE[k]);
+// 잰 값 5개(무표정·한쪽 윙크·반대쪽 윙크·아·웃음) → 내 얼굴 기준. 못 쓰는 값이면 bad에 이유
+function makeProfile(m) {
+  const o = m[0]; let L = eyeVec(m[1], o), R = eyeVec(m[2], o), bad = [];
+  if ((L[0] - L[1]) < (R[0] - R[1])) [L, R] = [R, L];          // 어느 쪽을 먼저 감았든 알아서 맞춤
+  const dl = L[0] - L[1], dr = R[1] - R[0];
+  const wink = dl > 0.06 && dr > 0.06 && dl + dr > 0.2 && mix2(L, L, R).cos < 0.96;
+  if (!wink) bad.push('윙크');
+  const A = smVec(m[3], o), S = smVec(m[4], o);
+  const len = (v) => Math.sqrt(v.reduce((q, z) => q + z * z, 0));
+  const smile = len(S) > 0.6 && len(A) > 0.6 && mix2(S, A, S).cos < 0.93;
+  if (!smile) bad.push('아·웃음');
+  return { v: 1, o, L, R, A, S, wink, smile, bad };
+}
+function profEyes(raw, f, turn) {
+  const { a, b } = mix2(eyeVec(raw, f.o), f.L, f.R);
+  const x = Math.max(a, 0), y = Math.max(b, 0), sum = x + y + 1e-6, q = (x - y) / sum;
+  const r = clamp((f.L[1] / Math.max(f.L[0], 0.05) + f.R[0] / Math.max(f.R[1], 0.05)) / 2, 0, 0.9);   // 한쪽 감을 때 반대쪽이 따라 감기는 정도
+  const wink = sstep(0.24 + 0.2 * turn, 0.55 + 0.2 * turn, Math.abs(q)) * sstep(0.25, 0.5, Math.max(x, y));
+  const both = clamp(sum * (1 + r) / 2, 0, 1.2), top = both * (1 - wink) + Math.max(x, y) * wink, low = both * (1 - wink);
+  const c = (z) => sstep(0.32, 0.74, z);
+  return x > y ? { cL: c(top), cR: c(low), wink } : { cL: c(low), cR: c(top), wink };
+}
+function profSmile(raw, f) {
+  const { a, b } = mix2(smVec(raw, f.o), f.A, f.S);
+  const st = Math.max(0, (raw.stretch || 0) - f.o.stretch - Math.max(a, 0) * Math.max(0, f.m3st || 0));
+  return { smile: clamp(b, 0, 1.2), open: clamp(a, 0, 1.2), stretch: st };
+}
+let faceProf = null;
+try { const j = JSON.parse(localStorage.getItem('faceProf') || 'null'); if (j && j.v === 1) faceProf = j; } catch (e) { /* 저장 못 읽으면 기본값 */ }
+const FC_STEPS = [['😐 무표정으로 정면 보기', '눈 뜨고 입 다물기'], ['😉 한쪽 눈만 감기', '한쪽만 감은 채로 그대로'], ['😉 이번엔 반대쪽 눈만 감기', '그대로 유지'],
+  ['😮 웃지 말고 "아" 벌리기', '크게 벌린 채로 그대로'], ['😊 입 다물고 활짝 웃기', '그대로 유지']];
+const faceCal = {
+  on: false, i: 0, t: 0, buf: [], out: [], last: null, tries: 0,
+  start() { this.on = true; this.i = 0; this.t = 0; this.buf = []; this.out = []; this.tries = 0; this.last = null; $('fc').style.display = 'block'; $('bFace').classList.add('on'); this.show(); beep(660); },
+  stop(msg) { this.on = false; $('fc').style.display = 'none'; $('bFace').classList.remove('on'); if (msg) flash(msg, 5000); },
+  show(note) { $('fcN').textContent = `${this.i + 1} / 5`; $('fcT').textContent = FC_STEPS[this.i][0]; $('fcS').textContent = note || FC_STEPS[this.i][1]; },
+  step(raw, have, dt) {                                       // 1.6초 준비 + 1.4초 재기, 얼굴이 안 보이면 기다림
+    if (!this.on) return;
+    if (!have || !raw || raw.earL === undefined) { $('fcS').textContent = '얼굴이 안 보여요. 화면을 봐 주세요'; return; }
+    if ($('fcS').textContent.startsWith('얼굴이')) this.show();
+    this.t += dt;
+    $('fcB').style.width = clamp((this.t - 1.6) / 1.4, 0, 1) * 100 + '%';
+    if (this.t > 1.6 && raw !== this.last) { this.buf.push(raw); this.last = raw; }
+    if (this.t < 3.0 || this.buf.length < 5) return;
+    const med = {};
+    for (const k of [...EKEYS, ...SKEYS, 'yaw', 'pitch']) { const q = this.buf.map((c) => c[k] || 0).sort((x, y) => x - y); med[k] = q[q.length >> 1]; }
+    this.t = 0; this.buf = []; $('fcB').style.width = '0%';
+    // 바로 확인: 표정이 거의 안 바뀌었으면 한 번 더
+    const o = this.out[0]; let ok = true;
+    if (this.i === 1 || this.i === 2) { const v = eyeVec(med, o); ok = Math.max(v[0], v[1]) > 0.15; }
+    if (this.i === 2 && ok) { const v = eyeVec(med, o), w = eyeVec(this.out[1], o); ok = (v[0] - v[1]) * (w[0] - w[1]) < 0; }
+    if (this.i === 3) ok = med.jaw - o.jaw > 0.12 || med.mg - o.mg > 0.03;
+    if (this.i === 4) ok = med.smile - o.smile > 0.12 || med.mouthW / o.mouthW > 1.05;
+    if (!ok && this.tries < 2) { this.tries++; this.show(this.i === 2 ? '아까랑 다른 쪽 눈으로 다시 한 번' : '잘 안 보였어요. 조금 더 크게 다시'); beep(330); return; }
+    this.out.push(med); this.tries = 0; this.i++;
+    if (this.i < 5) { this.show(); beep(660); return; }
+    beep(990);
+    const f = makeProfile(this.out); f.m3st = this.out[3].stretch - this.out[0].stretch;
+    if (!f.wink && !f.smile) { this.stop('표정 차이가 잘 안 보였어요. 밝은 곳에서 다시 해 주세요'); return; }
+    faceProf = f;
+    try { localStorage.setItem('faceProf', JSON.stringify(f)); } catch (e) { /* 저장 안 돼도 이번엔 적용됨 */ }
+    motion.recalibrate();
+    this.stop(f.bad.length ? `맞춤 완료 (${f.bad.join(', ')}은 차이가 작아서 기본 방식으로)` : '내 얼굴 맞춤 완료');
+  },
+};
+let beepCtx = null;
+function beep(hz) {
+  try {
+    beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = beepCtx.createOscillator(), g = beepCtx.createGain(), t = beepCtx.currentTime;
+    o.frequency.value = hz; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    o.connect(g).connect(beepCtx.destination); o.start(t); o.stop(t + 0.16);
+  } catch (e) { /* 소리 없어도 됨 */ }
+}
+
 // 눈 한쪽씩: 평소 눈 크기(정면 맞출 때 잰 값)와 비교해서 따로 판단
 // 얼굴 인식 점수는 한쪽만 감아도 양쪽이 같이 올라가서, 눈꺼풀 벌어진 정도의 좌우 차이로 윙크를 가려냄
 function eyeClose(raw, n) {
+  if (faceProf && faceProf.wink && raw.earL !== undefined) return profEyes(raw, faceProf, Math.min(1, Math.abs(raw.yaw - n.yaw) / 0.5));
   let cL = sstep(0.30, 0.66, raw.blinkL), cR = sstep(0.30, 0.66, raw.blinkR);
   if (raw.earL === undefined || !(n.earL > 0.05) || !(n.earR > 0.05)) return { cL, cR, wink: 0 };
   const rL = raw.earL / n.earL, rR = raw.earR / n.earR;
@@ -806,6 +895,10 @@ function eyeClose(raw, n) {
 }
 // 입을 벌리면 웃음 점수가 같이 올라가는 것 막기: 벌렸을 땐 입꼬리가 실제로 올라가야 웃음으로 침
 function smileGate(raw, n) {
+  if (faceProf && faceProf.smile && raw.cornerY !== undefined) {
+    const q = profSmile(raw, faceProf), sm = clamp((q.smile - 0.14) / 0.76, 0, 1) * 0.8;
+    return { smile: sm, stretch: q.stretch, k: sstep(0.2, 0.6, q.smile), jo: 0, lift: 1 };
+  }
   const base = Math.min(n.smile || 0, 0.35), rs = raw.smile || 0;
   const s0 = clamp((rs - base) / (1 - base), 0, 1);             // 평소 표정에서 얼마나 더 웃는지
   const jo = Math.max(sstep(0.05, 0.25, raw.jaw || 0), sstep(0.015, 0.06, raw.mg || 0));
@@ -1046,6 +1139,11 @@ $('file').onchange = (e) => {
   e.target.value = '';
 };
 $('bDemo').onclick = () => { const on = src.kind !== 'demo'; stopSource(); if (on) { src.kind = 'demo'; src.t0 = performance.now(); $('bDemo').classList.add('on'); motion.recalibrate(); } };
+$('bFace').onclick = () => {
+  if (faceCal.on) { faceCal.stop('얼굴 맞추기 그만둠'); return; }
+  if (src.kind === 'none' || src.kind === 'demo') { flash('먼저 📷 카메라를 켜 주세요', 3000); return; }
+  faceCal.start();
+};
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
 $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').classList.toggle('on', motion.puffLock); flash('볼빵빵 ' + (motion.puffLock ? '켬' : '끔')); };
 $('bMouth').onclick = () => { MOUTH_PROC = !MOUTH_PROC; $('bMouth').classList.toggle('on', MOUTH_PROC); flash(MOUTH_PROC ? '입: 자유 모양' : '입: 그림 6장'); };
@@ -1168,7 +1266,7 @@ function micUpdate() {
 }
 $('bMic').onclick = micToggle;
 let flashMsg = '', flashUntil = 0;
-function flash(m) { flashMsg = m; flashUntil = performance.now() + 1500; }
+function flash(m, ms = 1500) { flashMsg = m; flashUntil = performance.now() + ms; }
 
 function drawPreview() {
   if (!showPrev) return;
@@ -1210,6 +1308,7 @@ function frame(now) {
     detect(now);
     if (latest && now - latestT < 600) { raw = latest; have = true; }
   }
+  faceCal.step(src.kind === 'demo' ? null : raw, have, dt);
   micUpdate();
   motion.update(raw, have, now / 1000, t, dt, mirror);
   motion.p.acc = accIdx;
