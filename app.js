@@ -2,7 +2,8 @@
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
-const VIEW_BUST = [100, 40, 824], VIEW_PAD = [-48, 48, 1120];
+const VIEW_BUST = [100, 40, 824], VIEW_PAD = [-48, 48, 1120], VIEW_FULL = [-301, 62, 1626];
+let fullBody = true, fullK = 1;                               // 전신 보기 (끄면 상반신)
 // 새 모델 원본 그림(1728폭) 좌표 → 화면 좌표
 const mx_ = (X) => 0.9 * X - 265.6, my_ = (Y) => 0.9 * Y - 48.7;
 // 팔: 팔꿈치, 내린 손목, 패드 든 손목 (원본 좌표, 오른쪽은 좌우 뒤집기)
@@ -178,7 +179,7 @@ async function loadRig() {
   for (const n of ['body', 'body_hold', 'foreL', 'foreR', 'handL', 'handR', 'neck', 'collar', 'backhair', 'head', ...HAIR_FRONT, 'bird']) R.tex[n] = makeTex(R.img[n]);
   { const [x, y, w, h] = P.neck; R.mNeck = new Mesh(x, y, w, h, 10, 24); }
   { const [x, y, w, h] = P.collar; R.mCollar = new Mesh(x, y, w, h, 24, 4); }
-  for (const n of ['body', 'foreL', 'foreR', 'handL', 'handR']) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, n === 'body' ? 36 : 10, n === 'body' ? 12 : 10); }
+  for (const n of ['body', 'foreL', 'foreR', 'handL', 'handR']) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, n === 'body' ? 36 : 10, n === 'body' ? 26 : 10); }
   // 머리카락은 가닥마다 따로 휘게 촘촘한 격자
   for (const [n, g] of [['backhair', 36], ['head', 28], ['h_crown', 46], ['h_sideL', 26], ['h_sideR', 26], ['h_bangL', 34], ['h_bangR', 34], ['h_bangC', 32]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
   { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 30, 32); }
@@ -535,8 +536,9 @@ function drawArms(k, warpBody, bodyF) {
 
 function render(p, t, bg) {
   { // 게임패드를 들면 천천히 뒤로 물러나서 팔까지 보이게
-    const k = sstep(0, 1, p.pad || 0), a = VIEW_BUST, b = VIEW_PAD;
-    CX0 = a[0] + (b[0] - a[0]) * k; CY0 = a[1] + (b[1] - a[1]) * k; VW = a[2] + (b[2] - a[2]) * k; VH = VW * CH / CW;
+    const k = sstep(0, 1, p.pad || 0), f = sstep(0, 1, fullK);
+    const v = [0, 1, 2].map((i) => { const u = VIEW_BUST[i] + (VIEW_PAD[i] - VIEW_BUST[i]) * k; return u + (VIEW_FULL[i] - u) * f; });
+    CX0 = v[0]; CY0 = v[1]; VW = v[2]; VH = VW * CH / CW;
     gl.uniform4f(uView, CX0, CY0, VW, VH);
   }
   gl.viewport(0, 0, canvas.width, canvas.height);
@@ -550,7 +552,11 @@ function render(p, t, bg) {
   // 몸 돌리기: 원통처럼 가운데는 많이, 어깨 끝은 덜 움직임 (먼 쪽은 좁아짐)
   const bamp = (p.body_yaw || 0) * BODY_TURN;
   const bodyDx = (qx) => { const u = clamp((qx - 512) / 300, -1, 1); return bamp * Math.sqrt(1 - u * u); };
-  const bodyF = (qx, qy) => mapp(BM, qx + bodyDx(qx), qy);
+  // 허리 아래로 갈수록 덜 움직여서 다리는 제자리에 서 있게
+  const bodyF = (qx, qy) => {
+    const r = mapp(BM, qx + bodyDx(qx), qy), w = 1 - sstep(1250, 1960, qy);
+    return w >= 1 ? r : [qx + (r[0] - qx) * w, qy + (r[1] - qy) * w];
+  };
   const warpBody = (mesh) => {
     const q = mesh.q, o = mesh.pos;
     for (let k = 0; k < q.length; k += 2) { const r = bodyF(q[k], q[k + 1]); o[k] = r[0]; o[k + 1] = r[1]; }
@@ -746,6 +752,7 @@ class Motion {
     p.body_x = p.head_x * 0.85 + p.yaw * 3;                       // 상체가 같이 옮겨감
     p.body_roll = p.head_roll * 0.22 + p.yaw * 0.012 + p.head_x * 0.0015;
     this.ease('body_yaw', clamp(p.yaw * 0.5 + p.head_x * 0.004, -0.8, 0.8), dt, 0.22);   // 몸도 조금 늦게 같이 돌아감
+    fullK += clamp((fullBody ? 1 : 0) - fullK, -dt / 0.5, dt / 0.5);
     p.pad += clamp((showPad ? 1 : 0) - p.pad, -dt / 0.6, dt / 0.6);
     p.breath = Math.sin(t * 2 * Math.PI / 3.8);
     const ax = p.head_x + p.yaw * 18 + p.body_x, ay = p.head_y + p.pitch * 9;
@@ -1162,6 +1169,7 @@ $('bFace').onclick = () => {
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
 $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').classList.toggle('on', motion.puffLock); flash('볼빵빵 ' + (motion.puffLock ? '켬' : '끔')); };
 $('bMouth').onclick = () => { MOUTH_PROC = !MOUTH_PROC; $('bMouth').classList.toggle('on', MOUTH_PROC); flash(MOUTH_PROC ? '입: 자유 모양' : '입: 그림 6장'); };
+$('bFull').onclick = () => { fullBody = !fullBody; $('bFull').classList.toggle('on', fullBody); flash(fullBody ? '전신 보기' : '상반신 보기'); };
 $('bPad').onclick = () => { showPad = !showPad; $('bPad').classList.toggle('on', showPad); flash('게임패드 ' + (showPad ? '켬' : '끔')); };
 $('bSmile').onclick = () => { motion.smileLock = !motion.smileLock; $('bSmile').classList.toggle('on', motion.smileLock); flash('눈웃음 고정 ' + (motion.smileLock ? '켬' : '끔')); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
