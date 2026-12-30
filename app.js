@@ -44,7 +44,10 @@ const H3 = { cx: 512, cy: 455, yaw: 0.33, pitch: 0.20, dist: 1500 };   // 회전
 const arc = (d, r) => { const u = d / r; return Math.sqrt(Math.max(0, 1 - u * u)); };
 function depthOf(name, qx, qy) {
   const dx = qx - H3.cx, dy = qy - H3.cy;
-  if (name === 'backhair') return -34 * arc(dx, 330) * (1 - sstep(-40, -215, dy));   // 정수리 쪽은 앞머리와 붙어 있게
+  if (name === 'backhair') {                                  // 뒷머리는 앞머리 껍질과 똑같이 돌아서 밖으로 안 삐져나옴, 목 뒤만 제자리 가까이
+    const low = sstep(60, 200, dy) * (1 - sstep(90, 215, Math.abs(dx)));
+    return depthOf('hair', qx, qy) * (1 - 0.85 * low);
+  }
   if (name === 'hair') {                                      // 앞·옆·바깥머리가 한 겹의 둥근 껍질
     const v = dy < 0 ? Math.max(0.3, arc(dy, 365)) : 1 - 0.3 * sstep(120, 350, dy);
     return 168 * arc(dx, 318) * v;
