@@ -618,7 +618,7 @@ function restParams() {
     eye_L: 1, eye_R: 1, m_smile: 0, gaze_x: 0, gaze_y: 0, brow: 0, mouth: 0,
     hair_dx: 0, hair_dy: 0, rib_dx: 0, rib_dy: 0, bird_hop: 0, bird_sq: 0, bird_rot: 0 };
 }
-const NKEYS = ['yaw', 'pitch', 'roll', 'cx', 'cy', 'gx', 'gy', 'brow'];
+const NKEYS = ['yaw', 'pitch', 'roll', 'cx', 'cy', 'gx', 'gy', 'brow', 'earL', 'earR', 'smile', 'cornerY', 'mouthW'];
 class Motion {
   constructor() {
     this.p = restParams(); this.neutral = null; this.calib = [];
@@ -669,7 +669,9 @@ class Motion {
       }
       const n = this.neutral || raw;
       const wide = 0.3 * sstep(0.15, 0.5, raw.wide || 0);          // 놀라면 눈 크게
-      let oL = 1 - sstep(0.30, 0.66, raw.blinkL), oR = 1 - sstep(0.30, 0.66, raw.blinkR);
+      const { cL, cR, wink } = eyeClose(raw, n);
+      let oL = 1 - cL, oR = 1 - cR;
+      const sg1 = smileGate(raw, n);
       oL += wide * sstep(0.9, 1, oL); oR += wide * sstep(0.9, 1, oR);
       if (!mirror) [oL, oR] = [oR, oL];
       cam = {
@@ -683,15 +685,15 @@ class Motion {
         brow: clamp((raw.brow - n.brow) * 2.2, -0.6, 1),
         mouth: Math.max(sstep(0.04, 0.42, raw.jaw), sstep(0.012, 0.11, raw.mg)),
         eye_L: oL, eye_R: oR,
-        smile_eye: sstep(0.35, 0.75, raw.smile || 0),
-        m_smile: sstep(0.15, 0.7, raw.smile || 0),
+        smile_eye: sstep(0.35, 0.75, sg1.smile) * (1 - wink) * (1 - 0.8 * sg1.jo * (1 - sg1.lift)),   // 윙크할 땐 눈웃음 끔
+        m_smile: sstep(0.15, 0.7, sg1.smile),
         m_frown: sstep(0.15, 0.6, raw.frown || 0),
         m_x: clamp((raw.mx || 0) * 2.2, -1, 1) * sg,
-        m_sa: clamp((sstep(0.1, 0.7, raw.smR || 0) - sstep(0.1, 0.7, raw.smL || 0)), -1, 1) * sg,
+        m_sa: clamp((sstep(0.1, 0.7, raw.smR || 0) - sstep(0.1, 0.7, raw.smL || 0)) * sg1.k, -1, 1) * sg,
         m_up: sstep(0.1, 0.5, raw.up || 0),
         m_press: sstep(0.2, 0.7, raw.press || 0) * (1 - sstep(0.1, 0.3, raw.jaw || 0)),
         m_round: sstep(0.15, 0.5, Math.max(raw.funnel || 0, raw.pucker || 0)),
-        m_wide: sstep(0.25, 0.6, Math.max(raw.smile || 0, (raw.stretch || 0) * 1.3)),
+        m_wide: sstep(0.25, 0.6, Math.max(sg1.smile, sg1.stretch * 1.3)),
       };
     }
     this.trackW += ((have ? 1 : 0) - this.trackW) * (1 - Math.exp(-dt / (have ? 0.25 : 0.8)));
@@ -785,6 +787,34 @@ class Motion {
 
 // ------------------------------------------------------------ 얼굴 특징 (거울 좌표)
 const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+// 눈 한쪽씩: 평소 눈 크기(정면 맞출 때 잰 값)와 비교해서 따로 판단
+// 얼굴 인식 점수는 한쪽만 감아도 양쪽이 같이 올라가서, 눈꺼풀 벌어진 정도의 좌우 차이로 윙크를 가려냄
+function eyeClose(raw, n) {
+  let cL = sstep(0.30, 0.66, raw.blinkL), cR = sstep(0.30, 0.66, raw.blinkR);
+  if (raw.earL === undefined || !(n.earL > 0.05) || !(n.earR > 0.05)) return { cL, cR, wink: 0 };
+  const rL = raw.earL / n.earL, rR = raw.earR / n.earR;
+  cL = Math.max(cL, 1 - sstep(0.42, 0.72, rL)); cR = Math.max(cR, 1 - sstep(0.42, 0.72, rR));
+  const d = (rL - rR) + 0.5 * (raw.blinkR - raw.blinkL);       // +면 오른쪽이 더 감김
+  const turn = Math.abs(raw.yaw - n.yaw) / 0.5;                 // 고개를 많이 돌리면 먼 눈이 작아 보여서 덜 믿음
+  const wink = sstep(0.16, 0.34, Math.abs(d) - 0.18 * turn);
+  if (wink > 0) {
+    const shut = (r) => 1 - sstep(0.60, 0.86, r), open = (r) => 1 - sstep(0.26, 0.48, r);
+    if (d > 0) { cR = Math.max(cR, wink * shut(rR)); cL += (Math.min(cL, open(rL)) - cL) * wink; }
+    else { cL = Math.max(cL, wink * shut(rL)); cR += (Math.min(cR, open(rR)) - cR) * wink; }
+  }
+  return { cL, cR, wink };
+}
+// 입을 벌리면 웃음 점수가 같이 올라가는 것 막기: 벌렸을 땐 입꼬리가 실제로 올라가야 웃음으로 침
+function smileGate(raw, n) {
+  const base = Math.min(n.smile || 0, 0.35), rs = raw.smile || 0;
+  const s0 = clamp((rs - base) / (1 - base), 0, 1);             // 평소 표정에서 얼마나 더 웃는지
+  const jo = Math.max(sstep(0.05, 0.25, raw.jaw || 0), sstep(0.015, 0.06, raw.mg || 0));
+  if (raw.cornerY === undefined || n.cornerY === undefined) return { smile: s0, stretch: raw.stretch || 0, k: 1, jo, lift: 1 };
+  const lift = sstep(0.015, 0.06, n.cornerY - raw.cornerY), wide = sstep(0.03, 0.12, raw.mouthW / n.mouthW - 1);
+  const k = 1 - jo * (1 - Math.max(lift, wide * 0.8));
+  return { smile: s0 * k, stretch: (raw.stretch || 0) * (1 - jo * (1 - wide)), k, jo, lift: Math.max(lift, wide) };
+}
+
 function features(P, bs) {
   const a = P[234], b = P[454];
   const [left, right] = a[0] < b[0] ? [a, b] : [b, a];
@@ -803,17 +833,16 @@ function features(P, bs) {
     const ear = d2(P[u], P[d]) / ew;
     const cen = [(C1[0] + C2[0]) / 2, (C1[1] + C2[1]) / 2];
     const ir = d2(P[468], cen) < d2(P[473], cen) ? P[468] : P[473];
-    eyes.push([cen[0], ear, (ir[0] - cen[0]) / (ew / 2)]);
+    eyes.push([cen[0], ear, (ir[0] - cen[0]) / (ew / 2), (c1 === 33 ? bs.eyeBlinkRight : bs.eyeBlinkLeft) || 0]);   // 33번 = 사람의 오른쪽 눈
   }
   eyes.sort((x, y) => x[0] - y[0]);
-  const b1 = bs.eyeBlinkLeft || 0, b2 = bs.eyeBlinkRight || 0;
-  const lo = Math.min(b1, b2), hi = Math.max(b1, b2);
-  let bL, bR;
-  if (hi - lo < 0.25) bL = bR = (b1 + b2) / 2;
-  else if (eyes[0][1] < eyes[1][1]) { bL = hi; bR = lo; } else { bL = lo; bR = hi; }
+  // 입꼬리 높이·입 너비 (얼굴 기울기 빼고, 두 눈 사이 거리로 나눔): 진짜 웃음인지 그냥 벌린 건지 가르는 데 씀
+  const eyeD = Math.max(d2(eL, eR), 1e-3), ux = (eR[0] - eL[0]) / eyeD, uy = (eR[1] - eL[1]) / eyeD;
+  const down = (q) => (-(q[0] - nose[0]) * uy + (q[1] - nose[1]) * ux) / eyeD;
+  const cornerY = (down(P[61]) + down(P[291])) / 2, mouthW = d2(P[61], P[291]) / eyeD;
   return {
     yaw, pitch, roll, cx: midx / P.W - 0.5, cy: ((top[1] + chin[1]) / 2) / P.H - 0.5,
-    blinkL: bL, blinkR: bR, gx: (eyes[0][2] + eyes[1][2]) / 2,
+    blinkL: eyes[0][3], blinkR: eyes[1][3], earL: eyes[0][1], earR: eyes[1][1], cornerY, mouthW, gx: (eyes[0][2] + eyes[1][2]) / 2,
     gy: ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) / 2 - ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) / 2,
     jaw: bs.jawOpen || 0, mg: d2(P[13], P[14]) / Math.max(d2(P[10], P[152]), 1),
     smile: ((bs.mouthSmileLeft || 0) + (bs.mouthSmileRight || 0)) / 2,
