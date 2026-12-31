@@ -129,20 +129,75 @@ gl.attachShader(prog, shader(gl.VERTEX_SHADER, `
 attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv; uniform vec4 u_view;
 void main(){ vec2 n=(a_pos-u_view.xy)/u_view.zw; gl_Position=vec4(n.x*2.0-1.0,1.0-n.y*2.0,0.0,1.0); v_uv=a_uv; }`));
 gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `
-precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_alpha; uniform float u_mode;
+precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform float u_alpha; uniform float u_mode; uniform vec3 u_sh;
 void main(){ vec4 c=texture2D(u_tex,v_uv);
-  if(u_mode>1.5){ float a=texture2D(u_tex,v_uv,1.5).a*u_alpha; gl_FragColor=vec4(mix(vec3(1.0),vec3(0.965,0.80,0.80),a),1.0); return; }
+  if(u_mode>1.5){ float a=texture2D(u_tex,v_uv,1.5).a*u_alpha; gl_FragColor=vec4(mix(vec3(1.0),u_sh,a),1.0); return; }
   if(u_mode>0.5&&c.a<0.6) discard;
   gl_FragColor=c*u_alpha; }`));
 gl.linkProgram(prog);
 gl.useProgram(prog);
 const aPos = gl.getAttribLocation(prog, 'a_pos');
 const aUV = gl.getAttribLocation(prog, 'a_uv');
-const uView = gl.getUniformLocation(prog, 'u_view'), uAlpha = gl.getUniformLocation(prog, 'u_alpha'), uMode = gl.getUniformLocation(prog, 'u_mode');
+const uView = gl.getUniformLocation(prog, 'u_view'), uAlpha = gl.getUniformLocation(prog, 'u_alpha'), uMode = gl.getUniformLocation(prog, 'u_mode'), uSh = gl.getUniformLocation(prog, 'u_sh');
 gl.uniform4f(uView, CX0, CY0, CW, CH); gl.uniform1f(uAlpha, 1);
 gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
 gl.enable(gl.BLEND);
 gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+// ---- 얼굴 음영: 얼굴을 둥근 입체로 보고 코·볼·턱·눈두덩 굴곡에 부드러운 그늘을 곱함. 고개를 돌리면 그늘도 같이 바뀜
+const progS = gl.createProgram();
+gl.attachShader(progS, shader(gl.VERTEX_SHADER, `
+attribute vec2 a_pos; attribute vec2 a_uv; attribute vec2 a_q; varying vec2 v_uv; varying vec2 v_q; uniform vec4 u_view;
+void main(){ vec2 n=(a_pos-u_view.xy)/u_view.zw; gl_Position=vec4(n.x*2.0-1.0,1.0-n.y*2.0,0.0,1.0); v_uv=a_uv; v_q=a_q; }`));
+gl.attachShader(progS, shader(gl.FRAGMENT_SHADER, `
+precision highp float; varying vec2 v_uv; varying vec2 v_q; uniform sampler2D u_tex; uniform vec2 u_rot; uniform float u_k;
+float bump(vec2 d, vec2 r){ return exp(-dot(d/r,d/r)); }
+void main(){
+  float a=texture2D(u_tex,v_uv).a; if(a<0.02) discard;
+  float x=v_q.x-512.0, y=v_q.y;
+  // 얼굴 폭: 광대까지 넓고 턱으로 갈수록 좁아짐
+  float t=clamp((y-585.0)/158.0,0.0,1.0);
+  float hw=mix(192.0,26.0,pow(t,1.9));
+  float nx=clamp(x/hw,-1.0,1.0), ny=clamp((y-575.0)/190.0,-1.0,1.0);
+  vec3 n=vec3(nx*abs(nx)*0.95, ny*abs(ny)*0.62, 0.0);
+  // 코: 콧대와 코끝, 볼: 살짝 볼록, 눈두덩: 살짝 들어감, 입술 밑: 들어감
+  vec2 nd=vec2(x,y-606.0);  n.xy+=vec2(nd.x/11.0, nd.y/30.0)*bump(nd,vec2(13.0,22.0))*0.62;
+  vec2 br=vec2(x,y-560.0);  n.x+=br.x/11.0*bump(br,vec2(12.0,34.0))*0.30;
+  vec2 cl=vec2(abs(x)-92.0,y-628.0); n.xy+=vec2(sign(x)*cl.x/60.0, cl.y/42.0)*bump(cl,vec2(58.0,40.0))*0.24;
+  vec2 lp=vec2(x,y-688.0);  n.y-=lp.y/9.0*bump(lp,vec2(24.0,9.0))*0.42;
+  vec2 ch=vec2(x,y-712.0);  n.xy+=vec2(ch.x/30.0, ch.y/16.0)*bump(ch,vec2(30.0,16.0))*0.20;
+  n.z=sqrt(max(0.06,1.0-min(0.94,dot(n.xy,n.xy))));
+  float cA=cos(u_rot.x), sA=sin(u_rot.x), cB=cos(u_rot.y), sB=sin(u_rot.y);
+  vec3 r=vec3(n.x*cA+n.z*sA, n.y, n.z*cA-n.x*sA);
+  r=vec3(r.x, r.y*cB+r.z*sB, r.z*cB-r.y*sB);
+  float lit=dot(normalize(r),normalize(vec3(-0.30,-0.46,0.84)));
+  float sh=1.0-smoothstep(0.22,0.82,lit);
+  // 눈두덩 그늘
+  vec2 ey=vec2(abs(x)-88.0,y-520.0); sh+=0.30*bump(ey,vec2(58.0,15.0));
+  // 가장자리: 둥글게 넘어가는 살빛
+  float rim=smoothstep(0.62,1.0,abs(nx))*smoothstep(470.0,560.0,y);
+  sh=clamp(sh+rim*0.30,0.0,1.15);
+  vec3 m=mix(vec3(1.0),vec3(0.955,0.805,0.80),sh);
+  gl_FragColor=vec4(mix(vec3(1.0),m,a*u_k),1.0);
+}`));
+gl.linkProgram(progS);
+const S = { pos: gl.getAttribLocation(progS, 'a_pos'), uv: gl.getAttribLocation(progS, 'a_uv'), q: gl.getAttribLocation(progS, 'a_q'),
+  view: gl.getUniformLocation(progS, 'u_view'), rot: gl.getUniformLocation(progS, 'u_rot'), k: gl.getUniformLocation(progS, 'u_k'), tex: gl.getUniformLocation(progS, 'u_tex') };
+function drawShade(mesh, tex, A, B, k) {
+  if (!mesh.fb) {                                             // 점마다 '정면이었다면 어디'인지 (돌린 그림도 같은 자리에 같은 그늘)
+    const n = mesh.q.length / 2, f = new Float32Array(n * 2);
+    for (let m = 0; m < n; m++) { f[2 * m] = mesh.bx ? mesh.bx[m] : mesh.q[2 * m]; f[2 * m + 1] = mesh.by ? mesh.by[m] : mesh.q[2 * m + 1]; }
+    mesh.fb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, mesh.fb); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
+  }
+  gl.useProgram(progS);
+  gl.uniform4f(S.view, CX0, CY0, VW, VH); gl.uniform2f(S.rot, A, B); gl.uniform1f(S.k, k); gl.uniform1i(S.tex, 0);
+  gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE);
+  for (const [loc, buf] of [[S.pos, mesh.pb], [S.uv, mesh.ub], [S.q, mesh.fb]]) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0); }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ib); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.drawElements(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0);
+  for (const loc of [S.pos, S.uv, S.q]) if (loc !== aPos && loc !== aUV) gl.disableVertexAttribArray(loc);
+  gl.useProgram(prog); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+}
 
 function makeTex(src) {
   const t = gl.createTexture();
@@ -419,6 +474,10 @@ function composeFace(p, fs) {
     ctx.drawImage(I[`eye${s}_iris`], gx, gy, e.w, e.h);
     // 하이라이트: 눈동자보다 살짝 늦게 따라오며 반짝
     ctx.drawImage(I[`eye${s}_hl`], gx + (p.hl_x || 0), gy + (p.hl_y || 0), e.w, e.h);
+    // 윗눈꺼풀 그늘 (눈알이 안쪽에 들어가 보이게)
+    const lp = new Path2D(); lp.moveTo(x0 - 4, lid(x0)); for (let x = x0; x <= x1; x++) lp.lineTo(x + 0.5, lid(x)); lp.lineTo(x1 + 4, lid(x1));
+    ctx.strokeStyle = 'rgba(58,28,74,0.13)'; ctx.lineJoin = 'round';
+    for (const w of [20, 15, 10]) { ctx.lineWidth = w; ctx.stroke(lp); }
     ctx.restore();
   }
   ctx.drawImage(I.face_static, P.face_static[0] - FX0, P.face_static[1] - FY0, P.face_static[2], P.face_static[3]);
@@ -696,8 +755,17 @@ function render(p, t, bg) {
   const jaw = clamp(p.mouth, 0, 1) * 7;                      // 입 벌리면 턱 내려감
   const headX = (qx, qy) => { const d = puffD(qx, qy, cheekAmt(p)); return [d[0], d[1] + jaw * sstep(682, 733, qy)]; };
   const headM = tw > 0.5 ? R['m_t_head' + sd] : R.m_head, headT = tw > 0.5 ? R.tex['t_head' + sd] : R.tex.head;
-  if (fA > 0) { warpHead(R.m_head, 'head', st, headX); drawA(R.m_head, R.tex.head, fA); }
-  if (tA > 0) { warpHead(R['m_t_head' + sd], 'head', st, (qx, qy) => [0, jaw * sstep(682, 733, qy)], sd); drawA(R['m_t_head' + sd], R.tex['t_head' + sd], tA); }
+  if (fA > 0) warpHead(R.m_head, 'head', st, headX);
+  if (tA > 0) warpHead(R['m_t_head' + sd], 'head', st, (qx, qy) => [0, jaw * sstep(682, 733, qy)], sd);
+  // 턱이 목에 드리우는 그림자: 목 모양 안에만, 고개를 따라 움직임
+  gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 2, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+  gl.colorMask(false, false, false, false); gl.uniform1f(uMode, 1); R.mNeck.draw(R.tex.neck); gl.stencilFunc(gl.ALWAYS, 0, 255); R.mCollar.draw(R.tex.collar);
+  gl.colorMask(true, true, true, true); gl.stencilFunc(gl.EQUAL, 2, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+  gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE); gl.uniform1f(uMode, 2); gl.uniform1f(uAlpha, 1); gl.uniform3f(uSh, 0.90, 0.735, 0.76);
+  gl.uniform4f(uView, CX0 - 5 + p.yaw * 6, CY0 - 30 + p.pitch * 9, VW, VH); headM.draw(headT);
+  gl.uniform4f(uView, CX0, CY0, VW, VH); gl.uniform1f(uMode, 0); gl.uniform1f(uAlpha, 1); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.STENCIL_TEST);
+  if (fA > 0) drawA(R.m_head, R.tex.head, fA);
+  if (tA > 0) drawA(R['m_t_head' + sd], R.tex['t_head' + sd], tA);
   // 얼굴 모양을 표시해 두고, 그 안에만 앞머리 그림자가 지게
   gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
   gl.colorMask(false, false, false, false); gl.uniform1f(uMode, 1); headM.draw(headT);
@@ -717,6 +785,7 @@ function render(p, t, bg) {
   // 돌렸을 때 먼 쪽 눈이 얼굴 밖으로 안 나가게 얼굴 모양 안에만
   gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
   R.mFace.draw(R.texFace); gl.disable(gl.STENCIL_TEST);
+  drawShade(headM, headT, yawAngle(p.yaw), Math.tanh(p.pitch * 0.9) / Math.tanh(0.9) * H3.pitch, 1);
   // 앞머리·옆머리·바깥머리: 조각마다 따로 흔들림
   if (fA > 0) for (const n of HAIR_FRONT) {
     const key = HAIR_KEY[n];
@@ -735,10 +804,10 @@ function render(p, t, bg) {
     }
   }
   gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 1, 255); 
-  gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE); gl.uniform1f(uMode, 2); gl.uniform1f(uAlpha, 0.8);
+  gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE); gl.uniform1f(uMode, 2); gl.uniform1f(uAlpha, 1); gl.uniform3f(uSh, 0.93, 0.735, 0.745);
   gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
   gl.uniform4f(uView, CX0 - 3 - p.yaw * 4, CY0 - 12 - p.pitch * 4, VW, VH);        // 그림자는 살짝 아래로
-  if (tw > 0.5) R['m_t_hair' + sd].draw(R.tex['t_hair' + sd]); else for (const n of ['h_bangL', 'h_bangR', 'h_bangC']) R['m_' + n].draw(R.tex[n]);
+  if (tw > 0.5) R['m_t_hair' + sd].draw(R.tex['t_hair' + sd]); else for (const n of ['h_sideL', 'h_sideR', 'h_bangL', 'h_bangR', 'h_bangC']) R['m_' + n].draw(R.tex[n]);
   gl.uniform4f(uView, CX0, CY0, VW, VH); gl.uniform1f(uMode, 0); gl.uniform1f(uAlpha, 1);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.STENCIL_TEST);
   if (fA > 0) for (const n of HAIR_FRONT) drawA(R['m_' + n], R.tex[n], fA);
