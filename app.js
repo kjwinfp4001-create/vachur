@@ -1,6 +1,6 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, easePose, orient, spinZ, facing } from './hand.js?v=1231g';
-import { HandTracker } from './handtrack.js?v=1231g';
+import { HEART, loadHand, renderHand, pasteHand, makePose, easePose, orient, spinZ, facing } from './hand.js?v=1231h';
+import { HandTracker } from './handtrack.js?v=1231h';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -14,13 +14,14 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=1231g';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=1231h';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
 const ARM2 = { sh: [545, 1100], elbow: [478, 1482], wrist: [289, 1864], restS: 0.05, restE: 0.2, restW: 0.04 };   // 원본 좌표, 편하게 내린 각도(안쪽으로)
 // 손 들기: 팔뚝+손목 길이, 소매 끝에서 손목까지, 손 크기, 내 얼굴 기준 손 자리 → 그림 자리 (원본 좌표)
 const SLEEVE = [46, 88, 104, 94, 46];     // 옆으로 든 위팔 소매의 반 굵기: 어깨(위쪽), 가운데, 팔꿈치, 어깨(겨드랑이 쪽), 어깨 안쪽으로 겹치는 길이
+const LIFT = { up: 0.63, fore: 0.82, low: 170 };   // 든 팔: 윗팔·아랫팔 길이 비율, 팔꿈치가 어깨보다 최소 이만큼 아래
 const HAND = { reach: 474, cuff: 64, size: 2.42, cx: 864, cy: 645, kx: 232, ky: 285 };
 // 머리카락 가닥 [끝, 뿌리, 굵기, 무리]
 const dd = (list) => list.map(([a, b, w, g]) => [[mx_(a[0] * 1.0416), my_(a[1] * 1.0416)], [mx_(b[0] * 1.0416), my_(b[1] * 1.0416)], w, g]);
@@ -720,16 +721,18 @@ function raiseArm(p, B, s, hd, run, as, ae) {
   const A0 = Math.atan2(ARM.wrist[1] - E[1], ARM.wrist[0] - E[0]), l0 = Math.hypot(ARM.wrist[0] - E[0], ARM.wrist[1] - E[1]), L2 = l0 + HAND.cuff;
   // 내린 팔의 팔꿈치·손목
   const Er = rotP(E[0], E[1], S[0], S[1], -as), ar = A0 - as - ae, Wr = [Er[0] + Math.cos(ar) * L2, Er[1] + Math.sin(ar) * L2];
+  // 든 팔은 내린 팔보다 짧게 (앞으로 나온 만큼 짧아 보여야 자연스러움)
+  const RE = HAND.reach * (1 - (1 - LIFT.fore) * e), T2 = hd.two || 0;
   const ik = (W) => {                                          // 손목 자리 → [팔꿈치, 팔뚝 방향, 팔뚝 길이]
     let ex = Er[0] - 14 * e, ey = Er[1], d = Math.hypot(W[0] - ex, W[1] - ey);
-    if (d > HAND.reach) { const q = d - HAND.reach; ex += (W[0] - ex) / d * q - 0.30 * q; ey += (W[1] - ey) / d * q; }
+    if (d > RE) { const q = d - RE; ex += (W[0] - ex) / d * q - 0.30 * q; ey += (W[1] - ey) / d * q; }
     if (hd.fore && hd.fore[3] > 0.01) {                         // 카메라에서 본 팔뚝 방향대로 팔꿈치를 놓음
-      const fl = Math.hypot(hd.fore[0], hd.fore[1]) || 1, c = 0.85 * hd.fore[3] * e * clamp((hd.fore[2] - 0.35) / 0.4, 0.15, 1), r = HAND.reach * clamp(hd.fore[2], 0.6, 1); ex += (W[0] - hd.fore[0] / fl * r - ex) * c; ey += (W[1] - hd.fore[1] / fl * r - ey) * c; ex = Math.min(ex, S[0] + 210);
+      const fl = Math.hypot(hd.fore[0], hd.fore[1]) || 1, c = 0.85 * hd.fore[3] * e * clamp((hd.fore[2] - 0.35) / 0.4, 0.15, 1), r = RE * clamp(hd.fore[2], 0.6, 1); ex += (W[0] - hd.fore[0] / fl * r - ex) * c; ey += (W[1] - hd.fore[1] / fl * r - ey) * c; ex = Math.min(ex, S[0] + 210);
     }
-    const r = Math.hypot(ex - S[0], ey - S[1]), L1 = Math.hypot(E[0] - S[0], E[1] - S[1]); if (r > L1) { ex = S[0] + (ex - S[0]) * L1 / r; ey = S[1] + (ey - S[1]) * L1 / r; }
-    ey = Math.max(ey, S[1] + 215);
+    const r = Math.hypot(ex - S[0], ey - S[1]), L1 = Math.hypot(E[0] - S[0], E[1] - S[1]) * (1 - (1 - LIFT.up) * e); if (r > L1) { ex = S[0] + (ex - S[0]) * L1 / r; ey = S[1] + (ey - S[1]) * L1 / r; }
+    ey = Math.max(ey, S[1] + LIFT.low);
     d = Math.hypot(W[0] - ex, W[1] - ey);
-    return [[ex, ey], Math.atan2(W[1] - ey, W[0] - ex), clamp(d, L2 * (0.55 - 0.15 * (hd.two || 0)), L2 * (1.04 + 0.3 * (hd.two || 0)))];
+    return [[ex, ey], Math.atan2(W[1] - ey, W[0] - ex), clamp(d, L2 * (0.55 - 0.15 * (hd.two || 0)), L2 * (1.04 - (1.04 - LIFT.fore) * e * (1 - T2) + 0.3 * T2))];
   };
   const T = hd.pos, bow = Math.sin(Math.PI * e) * 150, W = [Wr[0] + (T[0] - Wr[0]) * e - bow, Wr[1] + (T[1] - Wr[1]) * e];
   const [E2, th, len] = ik(W), fin = ik(T)[1];
@@ -743,7 +746,7 @@ function raiseArm(p, B, s, hd, run, as, ae) {
       const r = rotP(S[0] + u1 * ax - v * ay, S[1] + u1 * ay + v * ax, S[0], S[1], al * sstep(1130, 1330, Y));
       if (lift > 0) {
         const k = clamp(u / 388, 0.07, 0.97), g = k * (ed.length - 1), n = Math.min(ed.length - 2, Math.floor(g)), f = g - n, c = ed[n][0] + (ed[n + 1][0] - ed[n][0]) * f, h = ed[n][1] + (ed[n + 1][1] - ed[n][1]) * f;
-        const q = p0 - c, b0 = q > 0 ? SLEEVE[0] : SLEEVE[3], w = q * (b0 + (SLEEVE[1] - b0) * sstep(0.02, q > 0 ? 0.6 : 0.42, k) + (SLEEVE[2] - SLEEVE[1]) * sstep(0.45, 1, k)) / h, u2 = -SLEEVE[4] + (u - 27) * (rr * 388 * (1 - 0.10 * sstep(0.12, 0.36, e)) + SLEEVE[4]) / 361;
+        const q = p0 - c, b0 = q > 0 ? SLEEVE[0] : SLEEVE[3], w = q * (b0 + (SLEEVE[1] - b0) * sstep(0.02, q > 0 ? 0.6 : 0.42, k) + (SLEEVE[2] - SLEEVE[1]) * sstep(0.45, 1, k)) / h, u2 = -SLEEVE[4] + (u - 27) * (rr * 388 * (1 - 0.32 * sstep(0.12, 0.36, e)) + SLEEVE[4]) / 361;
         r[0] += (S[0] + 8 + u2 * bx0 - w * by0 - r[0]) * lift; r[1] += (S[1] + 6 + u2 * by0 + w * bx0 - r[1]) * lift;
       }
       return r;
