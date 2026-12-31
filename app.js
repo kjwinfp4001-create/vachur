@@ -1,8 +1,9 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
+import { loadHand, drawHand, makePose, poseFrom, easePose, orient } from './hand.js?v=1231d';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
-const VIEW_BUST = [100, 40, 824], VIEW_PAD = [-48, 48, 1120], VIEW_FULL = [-301, 62, 1626];
+const VIEW_BUST = [100, 40, 824], VIEW_PAD = [-48, 48, 1120], VIEW_FULL = [-301, 62, 1626], VIEW_HAND = [-148, 26, 1320];
 let fullBody = true, fullK = 1;                               // 전신 보기 (끄면 상반신)
 // 새 모델 원본 그림(1728폭) 좌표 → 화면 좌표
 const mx_ = (X) => 0.9 * X - 265.6, my_ = (Y) => 0.9 * Y - 48.7;
@@ -12,11 +13,13 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=1231c';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=1231d';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
 const ARM2 = { sh: [545, 1100], elbow: [478, 1482], wrist: [289, 1864], restS: 0.05, restE: 0.2, restW: 0.04 };   // 원본 좌표, 편하게 내린 각도(안쪽으로)
+// 손 들기: 팔뚝+손목 길이, 소매 끝에서 손목까지, 손 크기, 내 얼굴 기준 손 자리 → 그림 자리 (원본 좌표)
+const HAND = { reach: 474, cuff: 64, size: 2.42, cx: 864, cy: 645, kx: 232, ky: 285 };
 // 머리카락 가닥 [끝, 뿌리, 굵기, 무리]
 const dd = (list) => list.map(([a, b, w, g]) => [[mx_(a[0] * 1.0416), my_(a[1] * 1.0416)], [mx_(b[0] * 1.0416), my_(b[1] * 1.0416)], w, g]);
 // 돌린 그림: 이 각도에서 그대로, SWITCH 각도에서 정면 그림과 겹쳐지도록 휘어짐
@@ -97,6 +100,8 @@ const HAIR_FRONT = ['h_crown', 'h_sideL', 'h_sideR', 'h_bangL', 'h_bangR', 'h_ba
 const HAIR_KEY = { h_crown: 'crown', h_sideL: 'sideL', h_sideR: 'sideR', h_bangL: 'bangL', h_bangR: 'bangR', h_bangC: 'bangC' };
 const MODEL_URLS = ['./face_landmarker.task',
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'];
+const HAND_URLS = ['./hand_landmarker.task',
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'];
 const SAMPLE_URL = 'https://storage.googleapis.com/mediapipe-assets/business-person.png';
 const BGS = [['초록', [0, 1, 0, 1]], ['파랑', [0, 0, 1, 1]], ['흰색', [1, 1, 1, 1]], ['투명', [0, 0, 0, 0]]];
 
@@ -225,7 +230,7 @@ const R = {};
 async function loadRig() {
   const meta = await (await fetch('assets/meta.json' + AV)).json();
   R.meta = meta;
-  const names = ['torso', 'armL', 'armR', 'armUL', 'armUR', 'foreL', 'foreR', 'handL', 'handR', 'head', ...HAIR_FRONT, 'bird', 'bird_blink', 'brows', 'face_static',
+  const names = ['torso', 'armL', 'armR', 'armUL', 'armUR', 'foreL', 'foreR', 'foreHL', 'foreHR', 'armUHL', 'armUHR', 'handL', 'handR', 'head', ...HAIR_FRONT, 'bird', 'bird_blink', 'brows', 'face_static',
     'h_ahoge', 'h_flickL', 'h_flickR', 't_headL', 't_headR', 't_hairL', 't_hairR', 't_backL', 't_backR', 'backhair', 'smile_eyes', 'smile_blush', 'lowerlash', 'neck', 'collar', 'mouth0', 'mouth_puff', 'hands', 'mouth1', 'mouth2', 'mouth3', 'mouth4', 'mouth5'];
   for (const s of ['L', 'R']) for (const k of ['white', 'iris', 'lash', 'hl']) names.push(`eye${s}_${k}`);
   const imgs = await Promise.all(names.map((n) => loadImg(`assets/${n}.png${AV}`)));
@@ -239,6 +244,8 @@ async function loadRig() {
   // 머리카락은 가닥마다 따로 휘게 촘촘한 격자
   for (const [n, g] of [['backhair', 36], ['head', 28], ['h_crown', 46], ['h_sideL', 26], ['h_sideR', 26], ['h_bangL', 34], ['h_bangR', 34], ['h_bangC', 32], ['h_ahoge', 12], ['h_flickL', 12], ['h_flickR', 12], ['t_headL', 26], ['t_headR', 26], ['t_hairL', 52], ['t_hairR', 52], ['t_backL', 20], ['t_backR', 20]]) { const [x, y, w, h] = P[n]; R['m_' + n] = new Mesh(x, y, w, h, g, g); }
   { const [x, y, w, h] = P.bird; R.mBird = new Mesh(x, y, w, h, 30, 32); }
+  for (const n of ['foreHL', 'foreHR', 'armUHL', 'armUHR']) R.tex[n] = makeTex(R.img[n]);
+  await loadHand(gl, AV); gl.useProgram(prog);
   R.tex.hands = makeTex(R.img.hands);
   { const k = PAD.art * 0.9, w = 773 * k, h = 234 * k; R.mHands = new Mesh(512 - (388 / 773) * w, my_(PAD.y) - h, w, h, 14, 6); }
   R.mFace = new Mesh(FX0, FY0, FW, FH, 24, 18);
@@ -632,9 +639,11 @@ function drawArms(p, B) {
       const v = B.arm(mx_(r[0]), my_(r[1]), right, sstep(1120, 1310, Y)); o[i] = v[0]; o[i + 1] = v[1];
     }
   };
+  R.lateArms = [];
   for (const s of ['L', 'R']) {
-    const right = s === 'R', [as, ae, aw] = ang[s];
+    const right = s === 'R', [as, ae, aw] = ang[s], hd = p.hands && p.hands[s];
     const shoulder = (P, w) => rotP(P[0], P[1], S[0], S[1], -as * (1 - e) * w);
+    if (k <= 0.001 && hd && hd.u > 0.001) { raiseArm(p, B, s, hd, run, as, ae); continue; }
     if (k <= 0.001) {
       run(R['m_hand' + s], right, (X, Y) => { let P = rotP(X, Y, W[0], W[1], -aw); P = rotP(P[0], P[1], E[0], E[1], -ae); return shoulder(P, 1); });
       R['m_hand' + s].draw(R.tex['hand' + s]);
@@ -670,6 +679,58 @@ function drawArms(p, B) {
   for (const s of ['L', 'R']) R['m_fore' + s].draw(R.tex['fore' + s]);
 }
 
+// 손 들기: 카메라 속 손 자리를 따라 팔꿈치가 접히고, 소매 끝에서 손가락이 따로 움직이는 손이 나옴
+function raiseArm(p, B, s, hd, run, as, ae) {
+  const right = s === 'R', S = ARM2.sh, E = ARM2.elbow, e = sstep(0, 1, hd.u);
+  const A0 = Math.atan2(ARM.wrist[1] - E[1], ARM.wrist[0] - E[0]), l0 = Math.hypot(ARM.wrist[0] - E[0], ARM.wrist[1] - E[1]), L2 = l0 + HAND.cuff;
+  // 내린 팔의 팔꿈치·손목
+  const Er = rotP(E[0], E[1], S[0], S[1], -as), ar = A0 - as - ae, Wr = [Er[0] + Math.cos(ar) * L2, Er[1] + Math.sin(ar) * L2];
+  const ik = (W) => {                                          // 손목 자리 → [팔꿈치, 팔뚝 방향, 팔뚝 길이]
+    let ex = Er[0] - 14 * e, ey = Er[1], d = Math.hypot(W[0] - ex, W[1] - ey);
+    if (d > HAND.reach) { const q = d - HAND.reach; ex += (W[0] - ex) / d * q - 0.30 * q; ey += (W[1] - ey) / d * q; }
+    const r = Math.hypot(ex - S[0], ey - S[1]), L1 = Math.hypot(E[0] - S[0], E[1] - S[1]); if (r > L1) { ex = S[0] + (ex - S[0]) * L1 / r; ey = S[1] + (ey - S[1]) * L1 / r; }
+    ey = Math.max(ey, S[1] + 215);
+    d = Math.hypot(W[0] - ex, W[1] - ey);
+    return [[ex, ey], Math.atan2(W[1] - ey, W[0] - ex), clamp(d, L2 * 0.55, L2 * 1.04)];
+  };
+  const T = hd.pos, bow = Math.sin(Math.PI * e) * 150, W = [Wr[0] + (T[0] - Wr[0]) * e - bow, Wr[1] + (T[1] - Wr[1]) * e];
+  const [E2, th, len] = ik(W), fin = ik(T)[1];
+  { // 위팔: 어깨에서 팔꿈치 쪽으로 돌고, 앞으로 뻗으면 짧아 보임
+    const r0 = Math.hypot(E[0] - S[0], E[1] - S[1]), ax = (E[0] - S[0]) / r0, ay = (E[1] - S[1]) / r0, rr = Math.hypot(E2[0] - S[0], E2[1] - S[1]) / r0;
+    const al = Math.atan2(E2[1] - S[1], E2[0] - S[0]) - Math.atan2(ay, ax);
+    run(R['m_armU' + s], right, (X, Y) => {
+      const dx = X - S[0], dy = Y - S[1], u = dx * ax + dy * ay, v = (-dx * ay + dy * ax) * (1 - 0.24 * sstep(0.12, 0.36, e) * sstep(90, 380, u)), u1 = u > 0 ? u * rr * (1 - 0.17 * sstep(0.12, 0.36, e)) : u;
+      return rotP(S[0] + u1 * ax - v * ay, S[1] + u1 * ay + v * ax, S[0], S[1], al * sstep(1130, 1330, Y));
+    });
+    const hi = sstep(0.12, 0.36, e); if (hi < 1) R['m_armU' + s].draw(R.tex['armU' + s]);
+    gl.uniform1f(uAlpha, hi); if (hi > 0) R['m_armU' + s].draw(R.tex['armUH' + s]); gl.uniform1f(uAlpha, 1);
+  }
+  R.lateArms.push(() => {
+    const vx = Math.cos(th), vy = Math.sin(th), sL = (len - HAND.cuff) / l0, ux = Math.cos(A0), uy = Math.sin(A0), sC = 1 - 0.08 * e;
+    const put = (X, Y) => { const dx = X - E[0], dy = Y - E[1], u = (dx * ux + dy * uy) * sL, v = (-dx * uy + dy * ux) * sC; return [E2[0] + u * vx - v * vy, E2[1] + u * vy + v * vx]; };
+    const nw = sstep(0.10, 0.42, e);
+    if (e < 0.13) {                                           // 내린 손 그림은 소매 안으로
+      const tuck = sstep(0, 0.13, e) * 270; run(R['m_hand' + s], right, (X, Y) => put(X - ux * tuck, Y - uy * tuck));
+      R['m_hand' + s].draw(R.tex['hand' + s]);
+    }
+    if (nw > 0) {
+      const l = len - (1 - nw) * 235, wx = E2[0] + vx * l, wy = E2[1] + vy * l, X = right ? 1727 - wx : wx, r = B.arm(mx_(X), my_(wy), right, 1);
+      const X1 = right ? 1727 - (wx + vx * 10) : wx + vx * 10, r1 = B.arm(mx_(X1), my_(wy + vy * 10), right, 1);
+      const roll = th - fin;                                 // 팔이 올라오는 동안 손도 팔뚝을 따라 돎 (왼쪽 기준 화면각 → 손 좌표각)
+      const P = { ...hd.pose, R: spinZ(hd.pose.R, roll) };
+      drawHand(s, P, r, HAND.size * hd.size, [r1[0] - r[0], r1[1] - r[1]], [CX0, CY0, VW, VH], 2.6, prog);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    const hi = sstep(0.12, 0.36, e);                            // 든 팔뚝은 뒤집어서 (불룩한 쪽이 바깥) 테두리까지 그린 그림으로
+    if (hi < 1) { run(R['m_fore' + s], right, put); R['m_fore' + s].draw(R.tex['fore' + s]); }
+    if (hi > 0) {
+      const flip = (X, Y) => { const dx = X - E[0], dy = Y - E[1], u = (dx * ux + dy * uy) * sL, v = (dx * uy - dy * ux) * sC; return [E2[0] + u * vx - v * vy, E2[1] + u * vy + v * vx]; };
+      run(R['m_fore' + s], right, flip); gl.uniform1f(uAlpha, hi); R['m_fore' + s].draw(R.tex['foreH' + s]); gl.uniform1f(uAlpha, 1);
+    }
+  });
+}
+const spinZ = (R, a) => { const c = Math.cos(a), s = Math.sin(a); return [c * R[0] - s * R[3], c * R[1] - s * R[4], c * R[2] - s * R[5], s * R[0] + c * R[3], s * R[1] + c * R[4], s * R[2] + c * R[5], R[6], R[7], R[8]]; };
+
 // 몸통 변형: 허리에서 휘어 기울고, 가슴은 둥글게 돌고, 숨 쉴 때 어깨가 오르내림
 function bodyRig(p) {
   const A = clamp(p.body_yaw || 0, -1, 1) * B3.yaw, ro = p.body_roll, br = p.breath || 0, bp = p.body_pitch || 0, hx = p.hip_x || 0, lagc = p.cloth || 0;
@@ -699,7 +760,8 @@ function bodyRig(p) {
 function render(p, t, bg) {
   { // 게임패드를 들면 천천히 뒤로 물러나서 팔까지 보이게
     const k = sstep(0, 1, p.pad || 0), f = sstep(0, 1, fullK);
-    const v = [0, 1, 2].map((i) => { const u = VIEW_BUST[i] + (VIEW_PAD[i] - VIEW_BUST[i]) * k; return u + (VIEW_FULL[i] - u) * f; });
+    const h = sstep(0, 1, p.handK || 0) * (1 - k);
+    const v = [0, 1, 2].map((i) => { const u = VIEW_BUST[i] + (VIEW_PAD[i] - VIEW_BUST[i]) * k + (VIEW_HAND[i] - VIEW_BUST[i]) * h; return u + (VIEW_FULL[i] - u) * f; });
     CX0 = v[0]; CY0 = v[1]; VW = v[2]; VH = VW * CH / CW;
     gl.uniform4f(uView, CX0, CY0, VW, VH);
   }
@@ -842,6 +904,7 @@ function render(p, t, bg) {
     }
     R.mBird.draw(p.fox_blink ? R.tex.bird_blink : R.tex.bird);
   }
+  for (const f of R.lateArms) f();                             // 든 팔과 손은 맨 앞
 }
 
 // ------------------------------------------------------------ 움직임
@@ -992,6 +1055,25 @@ class Motion {
     }
     fullK += clamp((fullBody ? 1 : 0) - fullK, -dt / 0.5, dt / 0.5);
     p.pad += clamp((showPad ? 1 : 0) - p.pad, -dt / 0.6, dt / 0.6);
+    { // 손: 보이면 팔이 올라오고, 안 보이면 잠깐 기다렸다 내려감
+      if (!this.hd) this.hd = { L: { u: 0, pos: null, pose: null, size: 1, gone: 9 }, R: { u: 0, pos: null, pose: null, size: 1, gone: 9 } };
+      const show = p.pad < 0.01 && !showPad ? this.handIn : null; let kk = 0;
+      for (const s of ['L', 'R']) {
+        const h = this.hd[s], q = show && show[mirror ? s : s === 'L' ? 'R' : 'L'];
+        if (q) {
+          h.gone = 0;
+          const T = [HAND.cx - HAND.kx * q.out, HAND.cy + HAND.ky * q.down]; T[0] = clamp(T[0], 120, 1010); T[1] = clamp(T[1], 690, 1640);
+          if (h.u <= 0 || !h.pose) { h.pos = T.slice(); h.pose = { R: q.pose.R.slice(), f: q.pose.f.map((v) => v.slice()), th: q.pose.th.map((v) => v.slice()) }; h.size = q.size; }
+          const d = Math.hypot(T[0] - h.pos[0], T[1] - h.pos[1]), a = 1 - Math.exp(-dt / (0.045 + 0.09 * Math.exp(-((d / 22) ** 2))));     // 작은 떨림은 더 눌러 줌
+          h.pos[0] += (T[0] - h.pos[0]) * a; h.pos[1] += (T[1] - h.pos[1]) * a; h.size += (q.size - h.size) * (1 - Math.exp(-dt / 0.3));
+          easePose(h.pose, q.pose, dt);
+        } else h.gone += dt;
+        const up = h.pose && h.gone < 0.35 && !showPad;
+        h.u = clamp(h.u + (up ? dt / 0.42 : -dt / (showPad ? 0.3 : 0.5)), 0, 1); kk = Math.max(kk, h.u);
+      }
+      p.hands = this.hd; p.handK = (p.handK || 0) + clamp((kk > 0 && (this.handIn || kk > 0.5) ? 1 : 0) - (p.handK || 0), -dt / 0.7, dt / 0.5);
+      if (kk > 0 && showPad) p.pad = 0;                         // 손을 다 내린 다음에 패드를 듦
+    }
     { const u = (t / 3.9) % 1; p.breath = u < 0.42 ? -Math.cos(Math.PI * u / 0.42) : Math.cos(Math.PI * (u - 0.42) / 0.58); }   // 들이쉬기는 빠르게, 내쉬기는 천천히
     { // 팔: 어깨 → 팔꿈치 → 손목 순서로 늦게 따라오는 추
       const S = p.body_x + p.body_yaw * 26 - p.body_roll * 520;                 // 어깨가 옆으로 간 거리
@@ -1272,6 +1354,45 @@ async function getLandmarker() {
   try { return await lmLoading; } finally { lmLoading = null; }
 }
 
+// 손 찾기: 손마다 점 21개 → 손바닥 방향 + 손가락 다섯 개를 마디별로
+let handLm = null, handLoading = null, handErr = '', handOn = true, handMs = 0, handSkip = 0, handSeen = null, handSeenT = 0, handPts = null;
+async function getHandLandmarker() {
+  if (handLm || handLoading) return handLoading;
+  handLoading = (async () => {
+    const { HandLandmarker, FilesetResolver } = await import('./mp/vision_bundle.mjs');
+    const fileset = await FilesetResolver.forVisionTasks(new URL('./mp/wasm', location.href).href.replace(/\/$/, ''));
+    let err = null;
+    for (const url of HAND_URLS) {
+      let buf; try { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); buf = new Uint8Array(await r.arrayBuffer()); } catch (e) { err = e; continue; }
+      for (const delegate of ['GPU', 'CPU']) {
+        try { handLm = await HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetBuffer: buf, delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.55, minTrackingConfidence: 0.5 }); return; } catch (e) { err = e; }
+      }
+    }
+    throw err || new Error('모델 없음');
+  })().catch((e) => { handErr = e.message; flash('손 인식 불러오기 실패: ' + e.message, 5000); }).finally(() => { handLoading = null; });
+  return handLoading;
+}
+const face = { x: 0.5, y: 0.42, w: 0.26, t: -1e9 };            // 얼굴 자리 (거울 화면, 너비 기준 비율)
+function detectHands(el, W, H, now) {
+  if (!handOn || !handLm) { if (!handOn) { handSeen = null; handPts = null; } return; }
+  if (handSkip-- > 0) return;
+  const t0 = performance.now(); let res; try { res = handLm.detectForVideo(el, now); } catch (e) { return; }
+  handMs += (performance.now() - t0 - handMs) * 0.2;
+  const out = {}, hs = res.handednesses || res.handedness || []; handPts = []; let n = 0;
+  (res.landmarks || []).forEach((L, i) => {
+    const c = hs[i] && hs[i][0], w = res.worldLandmarks[i]; if (!c || !w) return;
+    const s = c.categoryName === 'Right' ? 'R' : 'L', sg = s === 'R' ? 1 : -1;   // 거울 화면: 내 오른손 = 화면 오른쪽
+    if (out[s] && out[s].score > c.score) return;
+    const pts = w.map((q) => [-q.x * sg, -q.y, -q.z]);           // 새끼 쪽이 +x 가 되게
+    const wx = 1 - L[0].x, wy = L[0].y * H / W, len = Math.hypot((L[9].x - L[0].x), (L[9].y - L[0].y) * H / W);
+    const w9 = Math.hypot(pts[9][0] - pts[0][0], pts[9][1] - pts[0][1]) || 1e-3;
+    out[s] = { score: c.score, pose: poseFrom(pts), out: (wx - face.x) / face.w * sg, down: (wy - face.y) / face.w, size: clamp(1 + 0.35 * (len / w9 * 0.145 / face.w - 1), 0.92, 1.14) };
+    handPts.push(L.map((q) => [(1 - q.x) * W, q.y * H])); n++;
+  });
+  handSkip = n ? (handMs > 14 ? 1 : 0) : 2;                    // 손이 없을 땐 가끔만 찾아서 가볍게
+  if (n) { handSeen = out; handSeenT = now; } else handSeen = null;
+}
+
 // 입력: camera / sample / file / demo / none
 const src = { kind: 'none', el: null, simCanvas: document.createElement('canvas'), lastVideoTime: -1, stream: null };
 src.simCanvas.width = 640; src.simCanvas.height = 480;
@@ -1282,7 +1403,7 @@ let lastPts = null;
 function stopSource() {
   if (src.stream) { src.stream.getTracks().forEach((t) => t.stop()); src.stream = null; }
   video.pause(); video.removeAttribute('src'); video.srcObject = null;
-  src.kind = 'none'; src.el = null; latest = null;
+  src.kind = 'none'; src.el = null; latest = null; handSeen = null; handPts = null;
   for (const id of ['bCam', 'bSample', 'bFile', 'bDemo']) $(id).classList.remove('on');
 }
 
@@ -1306,7 +1427,7 @@ async function startCamera() {
   src.kind = 'camera'; src.el = video; src.lastVideoTime = -1;
   $('bCam').classList.add('on');
   motion.recalibrate();
-  getLandmarker().catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+  getLandmarker().then(() => handOn && getHandLandmarker()).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
 }
 
 async function startImage(url, cors, label) {
@@ -1316,7 +1437,7 @@ async function startImage(url, cors, label) {
   catch (e) { setStatus('사진을 못 불러왔어요 — "사진·영상 넣기"로 내 사진을 넣어 보세요'); return; }
   src.kind = 'image'; src.el = src.simCanvas; src.t0 = performance.now();
   motion.recalibrate();
-  getLandmarker().catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+  getLandmarker().then(() => handOn && getHandLandmarker()).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
 }
 async function startVideoFile(url) {
   stopSource();
@@ -1324,7 +1445,7 @@ async function startVideoFile(url) {
   try { await video.play(); } catch (e) {}
   src.kind = 'video'; src.el = video; src.lastVideoTime = -1;
   motion.recalibrate();
-  getLandmarker().catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+  getLandmarker().then(() => handOn && getHandLandmarker()).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
 }
 
 function drawSim(now) {
@@ -1363,17 +1484,22 @@ function detect(now) {
     P.W = W; P.H = H;
     const bs = {};
     if (res.faceBlendshapes && res.faceBlendshapes.length) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
-    if (P.length >= 478) { latest = features(P, bs); latestT = now; lastPts = P; }
+    if (P.length >= 478) {
+      latest = features(P, bs); latestT = now; lastPts = P;
+      const fw = Math.max(Math.hypot(P[454][0] - P[234][0], P[454][1] - P[234][1]), Math.hypot(P[152][0] - P[10][0], P[152][1] - P[10][1]) * 0.72) / W, k = now - face.t > 1500 ? 1 : 0.35;
+      face.x += ((P[234][0] + P[454][0]) / 2 / W - face.x) * k; face.y += ((P[10][1] + P[152][1]) / 2 / W - face.y) * k; face.w += (fw - face.w) * k * 0.6; face.t = now;
+    }
     noFaceSince = 0;
   } else {
     lastPts = null;
     if (!noFaceSince) noFaceSince = now;
   }
+  detectHands(src.el, W, H, now);
 }
 
 // ------------------------------------------------------------ 데모 (가짜 추적값)
 function demoRaw(t) {
-  t = t % 21;
+  t = t % 36;
   const r = { yaw: 0, pitch: 0.45, roll: 0, cx: 0.04 * Math.sin(t * 0.7), cy: 0, blinkL: 0, blinkR: 0, gx: 0, gy: 0.05,
     jaw: 0, mg: 0, brow: 0.1, smile: 0, funnel: 0, pucker: 0, stretch: 0, wide: 0 };
   const bump = (a, b) => (t > a && t < b ? Math.sin((t - a) / (b - a) * Math.PI) : 0);
@@ -1389,6 +1515,18 @@ function demoRaw(t) {
   if (t >= 17.3 && t < 18.8) r.gy = 0.05 - 0.45 * bump(17.3, 18.8);                          // 위 보기
   if (t >= 19 && t < 20.6) { r.wide = 0.9 * bump(19, 20.6); r.brow = 0.1 + 0.4 * bump(19, 20.6); r.jaw = 0.25 * bump(19.3, 20.4); } // 깜짝
   return r;
+}
+
+// 데모용 손: 하나~다섯 세기 → 손 흔들기 → 브이 → 주먹·오케이
+function demoHands(t) {
+  t = t % 36 - 21; if (t < 0.3 || t > 14.4) return null;
+  const H = (n, out, down, yaw = 0, pitch = 0, roll = 0) => ({ pose: makePose(n, orient(yaw, pitch, roll)), out, down, size: 1 });
+  if (t < 5) return { R: H(['one', 'two', 'three', 'four', 'open'][Math.min(4, Math.floor((t - 0.3) / 0.9))], 1.75, 1.35, 0.1, 0, -0.06) };
+  if (t < 8) return { R: H('open', 1.75 + 0.12 * Math.sin(t * 9), 1.3, 0.1, 0, -0.38 * Math.sin(t * 9)) };
+  if (t < 10.4) return { L: H('two', 1.7, 1.1, 0.12, 0, -0.1), R: H('two', 1.7, 1.1, 0.12, 0, -0.1) };
+  const c = Math.floor((t - 10.4) * 1.5) % 2;
+  if (t < 12.6) return { L: H(c ? 'fist' : 'open', 1.6, 1.5, 0.3, 0, 0), R: H(c ? 'open' : 'fist', 1.6, 1.5, 0.3, 0, 0) };
+  return { L: H('ok', 1.75, 1.35, 0.35, 0, -0.1), R: H('open', 1.9, 1.6, Math.PI * clamp((t - 12.8) / 1.0, 0, 1), 0, 0) };
 }
 
 // ------------------------------------------------------------ 화면 맞춤
@@ -1434,6 +1572,7 @@ $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').clas
 $('bMouth').onclick = () => { MOUTH_PROC = !MOUTH_PROC; $('bMouth').classList.toggle('on', MOUTH_PROC); flash(MOUTH_PROC ? '입: 자유 모양' : '입: 그림 6장'); };
 $('bFull').onclick = () => { fullBody = !fullBody; $('bFull').classList.toggle('on', fullBody); flash(fullBody ? '전신 보기' : '상반신 보기'); };
 $('bPad').onclick = () => { showPad = !showPad; $('bPad').classList.toggle('on', showPad); flash('게임패드 ' + (showPad ? '켬' : '끔')); };
+$('bHand').onclick = () => { handOn = !handOn; $('bHand').classList.toggle('on', handOn); flash('손 인식 ' + (handOn ? '켬' : '끔')); if (handOn && src.el) getHandLandmarker(); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
 $('bBg').onclick = () => {
   bgIdx = (bgIdx + 1) % BGS.length; $('bBg').textContent = '배경: ' + BGS[bgIdx][0];
@@ -1566,17 +1705,18 @@ function drawPreview() {
     ctx.fillStyle = '#7CFF9A';
     for (let i = 0; i < lastPts.length; i += 3) ctx.fillRect(ox + lastPts[i][0] * sc - 1, oy + lastPts[i][1] * sc - 1, 2, 2);
   }
+  if (handPts) { ctx.fillStyle = '#FFD84A'; for (const h of handPts) for (const q of h) ctx.fillRect(ox + q[0] * sc - 2, oy + q[1] * sc - 2, 4, 4); }
 }
 
 function statusText(now) {
   if (now < flashUntil) return flashMsg;
   if (lmLoading) return statusMsg;
   if (src.kind === 'none') return '대기 중 — 📷 카메라 켜기, 🧪 샘플 얼굴 시험, ▶ 자동 데모 중 하나를 눌러 보세요';
-  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 웃기 → 윙크·깜빡 → 위 보기 → 깜짝)';
+  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 웃기 → 윙크·깜빡 → 위 보기 → 깜짝 → 손가락 세기·흔들기·브이)';
   if (!landmarker) return statusMsg;
   const who = { camera: '카메라', image: '사진(시뮬)', video: '영상' }[src.kind];
   if (latest && now - latestT < 600) return `✅ 추적 중 — ${who} · ${trackFps.toFixed(0)}fps · ${delegateUsed === 'GPU' ? 'GPU' : 'CPU'}`
-    + (motion.neutral ? '' : ' · 정면 맞추는 중…');
+    + (motion.neutral ? '' : ' · 정면 맞추는 중…') + (!handOn ? '' : handLoading ? ' · 손 인식 불러오는 중…' : handErr ? ' · 손 인식 안 됨' : handSeen ? ` · 손 ${Object.keys(handSeen).length}개` : '');
   if (src.kind === 'camera' && video.readyState < 2) return '카메라 화면 기다리는 중…';
   return `얼굴이 안 보여요 (${who}) — 밝은 곳에서 정면으로`;
 }
@@ -1587,10 +1727,11 @@ function frame(now) {
   const dt = Math.min((now - tPrev) / 1000, 0.1); tPrev = now;
   const t = (now - t0) / 1000;
   let raw = null, have = false;
-  if (src.kind === 'demo') { raw = demoRaw((now - src.t0) / 1000); have = true; }
+  if (src.kind === 'demo') { raw = demoRaw((now - src.t0) / 1000); have = true; motion.handIn = handOn ? demoHands((now - src.t0) / 1000) : null; }
   else {
     detect(now);
     if (latest && now - latestT < 600) { raw = latest; have = true; }
+    motion.handIn = handSeen && now - handSeenT < 300 ? handSeen : null;
   }
   faceCal.step(src.kind === 'demo' ? null : raw, have, dt);
   micUpdate();
@@ -1604,7 +1745,7 @@ function frame(now) {
 }
 
 // 시험용: 주소 뒤에 ?test=sample / ?test=demo 를 붙이면 바로 시작
-window.__vt = { motion, get latest() { return latest; }, get status() { return statusEl.textContent; }, render, R };
+window.__vt = { motion, face, get hands() { return handSeen; }, get handMs() { return handMs; }, get handLm() { return handLm; }, get latest() { return latest; }, get status() { return statusEl.textContent; }, render, R };
 
 (async () => {
   try {
