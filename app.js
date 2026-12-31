@@ -1,6 +1,6 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, easePose, orient, spinZ, facing } from './hand.js?v=1231h';
-import { HandTracker } from './handtrack.js?v=1231h';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=1231i';
+import { faceBox, HandTracker } from './handtrack.js?v=1231i';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -14,14 +14,14 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=1231h';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=1231i';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
 const ARM2 = { sh: [545, 1100], elbow: [478, 1482], wrist: [289, 1864], restS: 0.05, restE: 0.2, restW: 0.04 };   // 원본 좌표, 편하게 내린 각도(안쪽으로)
 // 손 들기: 팔뚝+손목 길이, 소매 끝에서 손목까지, 손 크기, 내 얼굴 기준 손 자리 → 그림 자리 (원본 좌표)
 const SLEEVE = [46, 88, 104, 94, 46];     // 옆으로 든 위팔 소매의 반 굵기: 어깨(위쪽), 가운데, 팔꿈치, 어깨(겨드랑이 쪽), 어깨 안쪽으로 겹치는 길이
-const LIFT = { up: 0.63, fore: 0.82, low: 170 };   // 든 팔: 윗팔·아랫팔 길이 비율, 팔꿈치가 어깨보다 최소 이만큼 아래
+const LIFT = { up: 0.90, side: 0.30, fore: 0.98, low: 215 };   // 든 팔: 윗팔 길이 비율(옆으로 들수록 side만큼 더 짧게), 아랫팔 길이 비율, 팔꿈치가 어깨보다 최소 이만큼 아래
 const HAND = { reach: 474, cuff: 64, size: 2.42, cx: 864, cy: 645, kx: 232, ky: 285 };
 // 머리카락 가닥 [끝, 뿌리, 굵기, 무리]
 const dd = (list) => list.map(([a, b, w, g]) => [[mx_(a[0] * 1.0416), my_(a[1] * 1.0416)], [mx_(b[0] * 1.0416), my_(b[1] * 1.0416)], w, g]);
@@ -723,16 +723,18 @@ function raiseArm(p, B, s, hd, run, as, ae) {
   const Er = rotP(E[0], E[1], S[0], S[1], -as), ar = A0 - as - ae, Wr = [Er[0] + Math.cos(ar) * L2, Er[1] + Math.sin(ar) * L2];
   // 든 팔은 내린 팔보다 짧게 (앞으로 나온 만큼 짧아 보여야 자연스러움)
   const RE = HAND.reach * (1 - (1 - LIFT.fore) * e), T2 = hd.two || 0;
+  // 다른 버튜얼처럼 팔꿈치는 몸 옆에 낮게 붙이고 팔뚝이 접혀 올라옴 (팔꿈치를 옆으로 치켜들면 어색함)
   const ik = (W) => {                                          // 손목 자리 → [팔꿈치, 팔뚝 방향, 팔뚝 길이]
-    let ex = Er[0] - 14 * e, ey = Er[1], d = Math.hypot(W[0] - ex, W[1] - ey);
-    if (d > RE) { const q = d - RE; ex += (W[0] - ex) / d * q - 0.30 * q; ey += (W[1] - ey) / d * q; }
-    if (hd.fore && hd.fore[3] > 0.01) {                         // 카메라에서 본 팔뚝 방향대로 팔꿈치를 놓음
-      const fl = Math.hypot(hd.fore[0], hd.fore[1]) || 1, c = 0.85 * hd.fore[3] * e * clamp((hd.fore[2] - 0.35) / 0.4, 0.15, 1), r = RE * clamp(hd.fore[2], 0.6, 1); ex += (W[0] - hd.fore[0] / fl * r - ex) * c; ey += (W[1] - hd.fore[1] / fl * r - ey) * c; ex = Math.min(ex, S[0] + 210);
+    const L1 = Math.hypot(E[0] - S[0], E[1] - S[1]), hx = S[0] - 52 + 0.30 * clamp(W[0] - S[0], -260, 60), hy = S[1] + L1 * LIFT.up - 0.22 * clamp(1050 - W[1], 0, 300);
+    let ex = Er[0] + (hx - Er[0]) * e, ey = Er[1] + (hy - Er[1]) * e, d;
+    if (hd.fore && hd.fore[3] > 0.01) {                         // 카메라에서 본 팔뚝 방향 쪽으로 팔꿈치를 옮김
+      const fl = Math.hypot(hd.fore[0], hd.fore[1]) || 1, c = 0.62 * hd.fore[3] * e * clamp((hd.fore[2] - 0.35) / 0.4, 0.15, 1), r = RE * clamp(hd.fore[2], 0.6, 1); ex += (W[0] - hd.fore[0] / fl * r - ex) * c; ey += (W[1] - hd.fore[1] / fl * r - ey) * c; ex = Math.min(ex, S[0] + 60);
     }
-    const r = Math.hypot(ex - S[0], ey - S[1]), L1 = Math.hypot(E[0] - S[0], E[1] - S[1]) * (1 - (1 - LIFT.up) * e); if (r > L1) { ex = S[0] + (ex - S[0]) * L1 / r; ey = S[1] + (ey - S[1]) * L1 / r; }
-    ey = Math.max(ey, S[1] + LIFT.low);
+    d = Math.hypot(W[0] - ex, W[1] - ey); if (d > RE) { const q = d - RE; ex += (W[0] - ex) / d * q; ey += (W[1] - ey) / d * q; }
+    ey += (Math.max(ey, S[1] + LIFT.low) - ey) * e;
+    const r = Math.hypot(ex - S[0], ey - S[1]), m = L1 * (1 + (LIFT.up - LIFT.side * Math.abs(ex - S[0]) / Math.max(r, 1) - 1) * e); if (r > m) { ex = S[0] + (ex - S[0]) * m / r; ey = S[1] + (ey - S[1]) * m / r; }
     d = Math.hypot(W[0] - ex, W[1] - ey);
-    return [[ex, ey], Math.atan2(W[1] - ey, W[0] - ex), clamp(d, L2 * (0.55 - 0.15 * (hd.two || 0)), L2 * (1.04 - (1.04 - LIFT.fore) * e * (1 - T2) + 0.3 * T2))];
+    return [[ex, ey], Math.atan2(W[1] - ey, W[0] - ex), clamp(d, L2 * (0.62 - 0.2 * T2), L2 * (1.04 - (1.04 - LIFT.fore * 1.06) * e * (1 - T2) + 0.3 * T2))];
   };
   const T = hd.pos, bow = Math.sin(Math.PI * e) * 150, W = [Wr[0] + (T[0] - Wr[0]) * e - bow, Wr[1] + (T[1] - Wr[1]) * e];
   const [E2, th, len] = ik(W), fin = ik(T)[1];
@@ -746,7 +748,7 @@ function raiseArm(p, B, s, hd, run, as, ae) {
       const r = rotP(S[0] + u1 * ax - v * ay, S[1] + u1 * ay + v * ax, S[0], S[1], al * sstep(1130, 1330, Y));
       if (lift > 0) {
         const k = clamp(u / 388, 0.07, 0.97), g = k * (ed.length - 1), n = Math.min(ed.length - 2, Math.floor(g)), f = g - n, c = ed[n][0] + (ed[n + 1][0] - ed[n][0]) * f, h = ed[n][1] + (ed[n + 1][1] - ed[n][1]) * f;
-        const q = p0 - c, b0 = q > 0 ? SLEEVE[0] : SLEEVE[3], w = q * (b0 + (SLEEVE[1] - b0) * sstep(0.02, q > 0 ? 0.6 : 0.42, k) + (SLEEVE[2] - SLEEVE[1]) * sstep(0.45, 1, k)) / h, u2 = -SLEEVE[4] + (u - 27) * (rr * 388 * (1 - 0.32 * sstep(0.12, 0.36, e)) + SLEEVE[4]) / 361;
+        const q = p0 - c, b0 = q > 0 ? SLEEVE[0] : SLEEVE[3], w = q * (b0 + (SLEEVE[1] - b0) * sstep(0.02, q > 0 ? 0.6 : 0.42, k) + (SLEEVE[2] - SLEEVE[1]) * sstep(0.45, 1, k)) * (1 - 0.42 * sstep(0.62, 0.97, k)) / h, u2 = -SLEEVE[4] + (u - 27) * (rr * 388 * (1 - 0.32 * sstep(0.12, 0.36, e)) + SLEEVE[4]) / 361;
         r[0] += (S[0] + 8 + u2 * bx0 - w * by0 - r[0]) * lift; r[1] += (S[1] + 6 + u2 * by0 + w * bx0 - r[1]) * lift;
       }
       return r;
@@ -974,11 +976,20 @@ function render(p, t, bg) {
 }
 
 // ------------------------------------------------------------ 움직임
+// 손목이 갈 수 있는 자리: 얼굴 높이·옆 끝으로 갈수록 덜 따라가서 팔이 늘어나지 않음
+function handSoft(T) {
+  if (T[1] < 1040) T[1] = 1040 - 235 * Math.tanh((1040 - T[1]) / 300);
+  if (T[0] < 470) T[0] = 470 - 250 * Math.tanh((470 - T[0]) / 330);
+  T[0] = Math.min(T[0], 1010); T[1] = Math.min(T[1], 1640);
+}
 function restParams() {
   return { acc: 0, puff: 0, pad: 0, turnW: 0, turnS: 'L', smile_eye: 0, m_smile: 0, m_frown: 0, m_x: 0, m_sa: 0, m_up: 0, m_press: 0, m_round: 0, m_wide: 0, hl_x: 0, hl_y: 0, body_yaw: 0, body_pitch: 0, hip_x: 0, cloth: 0, fox_lean: 0, arm: null, strands: null, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
     eye_L: 1, eye_R: 1, m_smile: 0, gaze_x: 0, gaze_y: 0, brow: 0, brow_a: 0, mouth: 0,
     hair_dx: 0, hair_dy: 0, rib_dx: 0, rib_dy: 0, bird_hop: 0, bird_sq: 0, bird_rot: 0 };
 }
+// 떨림 거르기 [가만히 있을 때 세기(Hz), 움직일수록 풀어 주는 정도]
+const CAM_CUT = { yaw: [1.3, 5, 0.5], pitch: [1.1, 5, 0.5], head_roll: [1.3, 26, 0.12], head_x: [1.2, 0.16, 18], head_y: [1.2, 0.16, 18], gaze_x: [2.2, 5, 9], gaze_y: [2.0, 5, 9], brow: [1.6, 4, 9] }, LEAD = 0.75;      // 셋째: 이보다 빠를 때만 LEAD만큼 앞질러 봄(늦음 줄이기)
+const CAM_FAST = { eye_L: 1, eye_R: 1, mouth: 1, m_press: 1, m_round: 1, m_wide: 1, m_up: 1 };      // 깜빡임·입은 늦으면 안 되니 빨리
 const NKEYS = ['yaw', 'pitch', 'roll', 'cx', 'cy', 'gx', 'gy', 'brow', 'earL', 'earR', 'smile', 'cornerY', 'mouthW', 'bd', 'bi'];
 class Motion {
   constructor() {
@@ -990,6 +1001,25 @@ class Motion {
     this.eyeV = { eye_L: 0, eye_R: 0 }; this.hl = [0, 0, 0, 0];
     this.voice = null;                                       // [크기, 오, 이] 마이크
     this.sp = null;                                          // 가닥마다 스프링
+    this.rs = null; this.tw = null; this.hs = null;          // 추적값 사이 잇기
+  }
+  // 손: 새 추적값이 오면 떨림을 거르고, 다음 값이 올 때까지 남은 시간에 고르게 나눠 움직임 (추적이 1초에 10번이어도 안 끊겨 보임)
+  handSample(h, q, T, tg, size, now, dt) {
+    const c = h.c || (h.c = { q: null, t: now, iv: 0.07, end: 0, v: [0, 0], g: null });
+    if (q !== c.q || !c.g) {
+      const gap = Math.max(now - c.t, 1e-3), fresh = !c.g || gap > 0.5; if (!fresh) c.iv += (Math.min(gap, 0.25) - c.iv) * (gap > c.iv ? 0.35 : 0.2);
+      if (fresh) { c.g = { T: T.slice(), pose: copyPose(tg), size }; c.v = [0, 0]; if (!c.now || h.u <= 0) c.now = { T: T.slice(), pose: copyPose(tg), size }; }
+      else {
+        const sp = Math.hypot(c.v[0], c.v[1]), a = 1 - Math.exp(-gap * 6.283 * (1.5 + 0.011 * sp));
+        for (const i of [0, 1]) { c.v[i] += ((T[i] - c.g.T[i]) / gap - c.v[i]) * (1 - Math.exp(-gap * 14)); c.g.T[i] += (T[i] - c.g.T[i]) * a; }
+        filterPose(c.g.pose, tg, gap); c.g.size += (size - c.g.size) * (1 - Math.exp(-gap / 0.3));
+      }
+      c.q = q; c.t = now; c.end = now + Math.min(c.iv, 0.2) * 1.06;
+    }
+    const k = Math.min(1, dt / Math.max(c.end - now, dt)), n = c.now;
+    const ld = LEAD * Math.min(c.iv, 0.18) * (1 - Math.exp(-((Math.hypot(c.v[0], c.v[1]) / 120) ** 2)));
+    for (const i of [0, 1]) n.T[i] += (c.g.T[i] + c.v[i] * ld - n.T[i]) * k; n.size += (c.g.size - n.size) * k; mixPose(n.pose, c.g.pose, k);
+    return n;
   }
   recalibrate() { this.neutral = null; this.calib = []; }
   ease(k, target, dt, tau) { this.p[k] += (target - this.p[k]) * (1 - Math.exp(-dt / Math.max(tau, 1e-4))); }
@@ -1069,6 +1099,17 @@ class Motion {
         m_wide: sstep(0.25, 0.6, Math.max(sg1.smile, sg1.stretch * 1.3)),
       };
     }
+    if (have) {
+      const c = this.rs || (this.rs = { raw: null, t: now, iv: 0.05, end: 0, f: {} });
+      if (raw !== c.raw || !this.tw) {                          // 새 추적값: 떨림만 걸러 내고 목표로 삼음
+        const gap = now - c.t, fresh = !this.tw || gap > 0.5; if (!fresh && c.raw) c.iv += (Math.min(gap, 0.25) - c.iv) * (gap > c.iv ? 0.35 : 0.2);
+        for (const k in CAM_CUT) { const o = c.f[k], x = cam[k]; if (fresh || !o) { c.f[k] = [x, 0]; continue; } o[1] += ((x - o[0]) / gap - o[1]) * (1 - Math.exp(-gap * 14)); const [lo, up] = CAM_CUT[k]; o[0] += (x - o[0]) * (1 - Math.exp(-gap * 6.283 * (lo + up * Math.abs(o[1])))); }
+        c.raw = raw; c.t = now; c.end = now + Math.min(c.iv, 0.16) * 1.06; if (fresh) this.tw = { ...cam };
+      }
+      const left = c.end - now, all = Math.min(1, dt / Math.max(left, dt)), fast = Math.min(1, dt / Math.max(left - Math.max(0, c.iv - 0.045), dt));
+      for (const k in cam) { const o = c.f[k], g = o ? o[0] + o[1] * LEAD * Math.min(c.iv, 0.16) * (1 - Math.exp(-((o[1] / CAM_CUT[k][2]) ** 2))) : cam[k]; this.tw[k] += (g - this.tw[k]) * (CAM_FAST[k] ? fast : all); }
+      cam = this.tw;
+    } else this.tw = null;
     this.trackW += ((have ? 1 : 0) - this.trackW) * (1 - Math.exp(-dt / (have ? 0.25 : 0.8)));
     const w = this.trackW, tgt = {};
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
@@ -1087,8 +1128,8 @@ class Motion {
         tgt.m_wide = Math.max(tgt.m_wide, vw * g * (1 - vr));
       }
     }
-    const taus = { yaw: 0.075, pitch: 0.075, head_roll: 0.08, head_x: 0.12, head_y: 0.12, gaze_x: 0.045, gaze_y: 0.06,
-      brow: 0.1, brow_a: 0.12, mouth: 0.07, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.18, m_round: 0.07, m_wide: 0.07, m_smile: 0.1, m_frown: 0.12, m_x: 0.1, m_sa: 0.1, m_up: 0.08, m_press: 0.04, puff: 0.12 };
+    const taus = { yaw: 0.05, pitch: 0.05, head_roll: 0.055, head_x: 0.07, head_y: 0.07, gaze_x: 0.035, gaze_y: 0.045,
+      brow: 0.08, brow_a: 0.1, mouth: 0.05, eye_L: 0.025, eye_R: 0.025, smile_eye: 0.18, m_round: 0.07, m_wide: 0.07, m_smile: 0.1, m_frown: 0.12, m_x: 0.1, m_sa: 0.1, m_up: 0.08, m_press: 0.04, puff: 0.12 };
     const calm = { yaw: 0.07, pitch: 0.09, head_roll: 0.022, head_x: 3, head_y: 3, gaze_x: 0.12, gaze_y: 0.14, brow: 0.12 };   // 이보다 작은 움직임은 떨림으로 봄
     for (const k in taus) if (k !== 'eye_L' && k !== 'eye_R') { const c = calm[k], e = c ? (tgt[k] - p[k]) / c : 9; this.ease(k, tgt[k], dt, taus[k] * (1 + 1.3 * Math.exp(-e * e))); }
     // 눈 뜨고 감기: 살짝 튕기는 스프링 (깜빡임 끝에 통통)
@@ -1103,9 +1144,12 @@ class Motion {
       p.hl_x = clamp((this.hl[0] - hx) * 0.6, -4, 4) + 0.35 * Math.sin(t * 2.7);
       p.hl_y = clamp((this.hl[1] - hy) * 0.6, -3, 3) + 0.25 * Math.sin(t * 2.1 + 1); }
     // 상체: 고개보다 한 박자 늦게 따라오고, 멈출 때 살짝 지나쳤다 돌아옴
+    { const hv = (s) => { const h = this.hd && this.hd[s]; return h && h.pos && h.u > 0 ? [sstep(0, 1, h.u), (864 - h.pos[0] - 300) / 300, (1040 - h.pos[1]) / 235] : [0, 0, 0]; }, L = hv('L'), Q = hv('R');
+      const lx = (Q[0] * clamp(Q[1], -1, 1) - L[0] * clamp(L[1], -1, 1)), up = L[0] * (0.6 + 0.4 * clamp(L[2], 0, 1)) - Q[0] * (0.6 + 0.4 * clamp(Q[2], 0, 1));
+      this.arm2 = [lx, up]; }
     if (!this.bs) this.bs = { body_x: [0, 0], body_roll: [0, 0], body_yaw: [0, 0], body_pitch: [0, 0], hip_x: [0, 0] };
-    const bt = { body_x: [p.head_x * 0.85 + p.yaw * 8, 95, 13], body_roll: [p.head_roll * 0.30 + p.yaw * 0.022 + p.head_x * 0.0016, 62, 9.5],
-      body_yaw: [clamp(p.yaw * 0.95 + p.head_x * 0.004, -0.9, 0.9), 52, 8.8], body_pitch: [p.pitch * 0.55, 60, 10], hip_x: [-p.head_roll * 26 - p.yaw * 5 - p.head_x * 0.18, 34, 8] };
+    const bt = { body_x: [p.head_x * 0.85 + p.yaw * 8 + this.arm2[0] * 5, 95, 13], body_roll: [p.head_roll * 0.30 + p.yaw * 0.022 + p.head_x * 0.0016 + this.arm2[1] * 0.017, 62, 9.5],
+      body_yaw: [clamp(p.yaw * 0.95 + p.head_x * 0.004 + this.arm2[0] * 0.07, -0.9, 0.9), 52, 8.8], body_pitch: [p.pitch * 0.55, 60, 10], hip_x: [-p.head_roll * 26 - p.yaw * 5 - p.head_x * 0.18, 34, 8] };
     for (const k in bt) {
       const b = this.bs[k], [g, kk, cc] = bt[k];
       for (let i = 0; i < 3; i++) { const h = dt / 3; b[1] += (kk * (g - b[0]) - cc * b[1]) * h; b[0] += b[1] * h; }
@@ -1131,7 +1175,7 @@ class Motion {
         if (q && !q.pose && !(h.pose && h.u > 0)) { h.wait = (h.wait || 0) + dt; if (h.wait > 0.5 && q.sure > 0.85 && q.down < 2.3) q.pose = makePose('relax', facing(q.dir)); } else h.wait = 0;
         if (q && (q.pose || (h.pose && h.u > 0))) {
           h.gone = 0;
-          const T = [HAND.cx - HAND.kx * q.out, HAND.cy + HAND.ky * (q.down < 1.5 ? q.down : 1.5 + (q.down - 1.5) * 0.66)]; T[0] = clamp(T[0], 120, 1010); T[1] = clamp(T[1], 690, 1640);
+          const T = [HAND.cx - HAND.kx * q.out, HAND.cy + HAND.ky * (q.down < 1.5 ? q.down : 1.5 + (q.down - 1.5) * 0.66)]; handSoft(T);
           let tg = q.pose; if (tg) h.last = tg; else { const b = h.last || h.pose; tg = { R: spinZ(b.R, clamp(q.turn || 0, -1.2, 1.2)), f: b.f, th: b.th }; }   // 가려진 손: 손가락은 그대로, 자리와 각도만 몸을 따라감
           // 손 하트: 모양은 정해 둔 하트로, 자리와 기울기는 카메라대로
           const two = show.two, hk = HAND.size * 1.12 / 0.9; h.one = !!q.heart && !two;
@@ -1141,14 +1185,14 @@ class Motion {
             T[0] = s === 'R' ? 1727 - X : X; T[1] = Y; tg = { ...HEART.two, R: spinZ(HEART.two.R, -tl * sg) };
           } else if (q.heart) {
             const m = [(HEART.one.tip[0] + HEART.one.thumb[0]) / 2 * hk, (HEART.one.tip[1] + HEART.one.thumb[1]) / 2 * hk], g = q.heart;
-            T[0] = clamp(HAND.cx - HAND.kx * g.out + m[0], 120, 1010); T[1] = clamp(HAND.cy + HAND.ky * (g.down < 1.5 ? g.down : 1.5 + (g.down - 1.5) * 0.66) + m[1], 690, 1500); tg = { ...HEART.one, R: spinZ(HEART.one.R, g.roll) };
+            T[0] = HAND.cx - HAND.kx * g.out + m[0]; T[1] = Math.min(HAND.cy + HAND.ky * (g.down < 1.5 ? g.down : 1.5 + (g.down - 1.5) * 0.66) + m[1], 1500); handSoft(T); tg = { ...HEART.one, R: spinZ(HEART.one.R, g.roll) };
           }
-          h.two = clamp((h.two || 0) + (two ? dt : -dt) / 0.2, 0, 1); if (two || h.one) h.size += (1.12 - h.size) * (1 - Math.exp(-dt / 0.1));
+          h.two = clamp((h.two || 0) + (two ? dt : -dt) / 0.2, 0, 1);
           if (h.u <= 0 || !h.pose) { h.pos = T.slice(); h.pose = { R: tg.R.slice(), f: tg.f.map((v) => v.slice()), th: tg.th.map((v) => v.slice()) }; h.size = q.size || 1; h.fore = null; }
-          const d = Math.hypot(T[0] - h.pos[0], T[1] - h.pos[1]), a = 1 - Math.exp(-dt / ((q.held ? 0.09 : 0.045) + 0.09 * Math.exp(-((d / 22) ** 2))));     // 작은 떨림은 더 눌러 줌
-          h.pos[0] += (T[0] - h.pos[0]) * a; h.pos[1] += (T[1] - h.pos[1]) * a; if (q.size && !two && !h.one) h.size += (q.size - h.size) * (1 - Math.exp(-dt / 0.3));
+          const n = this.handSample(h, show, T, tg, two || h.one ? 1.12 : q.size || h.size, now, dt), a = 1 - Math.exp(-dt / (q.held ? 0.08 : 0.045));
+          h.pos[0] += (n.T[0] - h.pos[0]) * a; h.pos[1] += (n.T[1] - h.pos[1]) * a; h.size += (n.size - h.size) * a;
           if (q.fore) { const v = [q.fore[0], q.fore[1], q.foreK, q.foreC]; if (!h.fore) h.fore = v; else { const k = 1 - Math.exp(-dt / 0.11); for (let i = 0; i < 4; i++) h.fore[i] += (v[i] - h.fore[i]) * k; } } else if (h.fore) h.fore[3] *= Math.exp(-dt / 0.3);
-          easePose(h.pose, tg, dt);
+          mixPose(h.pose, n.pose, 1 - Math.exp(-dt / 0.04));
         } else h.gone += dt;
         const up = h.pose && h.gone < 0.35 && !showPad;
         h.u = clamp(h.u + (up ? dt / 0.42 : -dt / (showPad ? 0.3 : 0.5)), 0, 1); kk = Math.max(kk, h.u);
@@ -1404,11 +1448,51 @@ function features(P, bs) {
 
 // ------------------------------------------------------------ 추적기
 let landmarker = null, lmLoading = null, delegateUsed = '';
+// 찾기는 따로 도는 일꾼(tracker.js)에게 맡김. 안 되는 브라우저에서는 예전처럼 여기서 직접
+let wk = null;
+function startWorker() {
+  if (wk === false || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined' || new URLSearchParams(location.search).get('worker') === '0') return Promise.resolve(false);
+  return new Promise((done) => {
+    let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
+    const tm = setTimeout(() => quit('시간 초과'), 45000);
+    try { w = new Worker(new URL('./tracker.js?v=1231i', import.meta.url)); } catch (e) { quit(e.message); return; }
+    w.busy = false; w.oops = 0;
+    w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
+    w.onmessage = ({ data: d }) => {
+      const now = performance.now();
+      if (d.k === 'ready') { over = true; clearTimeout(tm); w.delegate = d.delegate; wk = w; done(true); }
+      else if (d.k === 'fail') quit(d.m);
+      else if (d.k === 'idle') w.busy = false;
+      else if (d.k === 'oops') { w.oops++; setStatus('추적 오류: ' + d.m); if (w.oops > 20) dropWorker(); }
+      else if (d.k === 'note') flash(d.m, d.ms);
+      else if (d.k === 'hstate') { hands.loading = d.loading; hands.err = d.err; }
+      else if (src.kind === 'none' || src.kind === 'demo' || d.now < w.from) return;      // 이미 끈 카메라의 늦은 답
+      else if (d.k === 'face') {
+        w.oops = 0; let P = null; if (d.P) { P = []; for (let i = 0; i < d.P.length; i += 2) P.push([d.P[i], d.P[i + 1]]); P.W = d.W; P.H = d.H; }
+        gotFace(P, d.bs, now, d.W);
+      } else if (d.k === 'hands') { if (hands.on && d.seen) { hands.seen = d.seen; hands.seenT = now; } else hands.seen = null; hands.front = d.front; hands.pts = d.pts; hands.stat = d.stat; }
+    };
+    hands.fetch = () => {}; hands.load = () => { if (wk) wk.postMessage({ k: 'load' }); };
+    w.postMessage({ k: 'init', urls: MODEL_URLS.map((u) => new URL(u, location.href).href), hands: hands.on });
+  });
+}
+function dropWorker() {                                        // 도는 중에 일꾼이 죽으면 여기서 직접 이어서 함
+  if (!wk) return; try { wk.terminate(); } catch (_) {} wk = false; landmarker = null; delete hands.load; delete hands.fetch; hands.loading = null; hands.clear();
+  getLandmarker().then(() => hands.on && hands.load(flash)).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+}
+function sendFrame(now) {
+  if (wk.busy || now - lastDetect < 15) return;
+  if (src.kind === 'image') { if (now - lastDetect < 30) return; drawSim(now); }
+  else { if (video.readyState < 2 || video.currentTime === src.lastVideoTime) return; src.lastVideoTime = video.currentTime; }
+  const el = src.el, W = el.videoWidth || el.width, H = el.videoHeight || el.height, w = wk; lastDetect = now; w.busy = true;
+  createImageBitmap(el).then((bmp) => { if (wk === w) w.postMessage({ k: 'frame', bmp, now, W, H, hands: hands.on }, [bmp]); }).catch(() => { w.busy = false; });
+}
 async function getLandmarker() {
   if (landmarker) return landmarker;
   if (lmLoading) return lmLoading;
   lmLoading = (async () => {
     setStatus('얼굴 추적 불러오는 중… (처음엔 몇 초 걸려요)');
+    if (await startWorker()) { delegateUsed = wk.delegate; return landmarker = wk; }
     const { FaceLandmarker, FilesetResolver } = await import('./mp/vision_bundle.mjs');
     const fileset = await FilesetResolver.forVisionTasks(new URL('./mp/wasm', location.href).href.replace(/\/$/, ''));
     let lastErr = null;
@@ -1450,7 +1534,7 @@ let lastPts = null;
 function stopSource() {
   if (src.stream) { src.stream.getTracks().forEach((t) => t.stop()); src.stream = null; }
   video.pause(); video.removeAttribute('src'); video.srcObject = null;
-  src.kind = 'none'; src.el = null; latest = null; hands.clear();
+  src.kind = 'none'; src.el = null; latest = null; hands.clear(); if (wk) { wk.from = performance.now(); wk.postMessage({ k: 'clear' }); }
   for (const id of ['bCam', 'bSample', 'bFile', 'bDemo']) $(id).classList.remove('on');
 }
 
@@ -1513,8 +1597,21 @@ function drawSim(now) {
 }
 
 let handTurn = false;                                          // 얼굴을 본 다음 차례에는 손만 봄 (한 번에 몰아서 하면 화면이 끊김)
+// 얼굴을 찾은(또는 못 찾은) 결과 받기
+function gotFace(P, bs, now, W) {
+  nDet++;
+  if (now - tDet > 1000) { trackFps = nDet * 1000 / (now - tDet); nDet = 0; tDet = now; }
+  if (P) {
+    if (P.length >= 478) { latest = features(P, bs); latestT = now; lastPts = P; faceBox(face, (i) => P[i], W, now); }
+    noFaceSince = 0;
+  } else {
+    lastPts = null;
+    if (!noFaceSince) noFaceSince = now;
+  }
+}
 function detect(now) {
   if (!landmarker || !src.el) return;
+  if (wk) { sendFrame(now); return; }
   if (handTurn) {
     handTurn = false; const el = src.el, W = el.videoWidth || el.width, H = el.videoHeight || el.height;
     if ((el !== video || video.readyState >= 2) && hands.update(el, W, H, now, face)) return;
@@ -1531,24 +1628,9 @@ function detect(now) {
   lastDetect = now;
   let res;
   try { res = landmarker.detectForVideo(src.el, now); } catch (e) { setStatus('추적 오류: ' + e.message); return; }
-  nDet++;
-  if (now - tDet > 1000) { trackFps = nDet * 1000 / (now - tDet); nDet = 0; tDet = now; }
-  if (res.faceLandmarks && res.faceLandmarks.length) {
-    const L = res.faceLandmarks[0];
-    const P = L.map((q) => [(1 - q.x) * W, q.y * H]);       // 거울로 뒤집기
-    P.W = W; P.H = H;
-    const bs = {};
-    if (res.faceBlendshapes && res.faceBlendshapes.length) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
-    if (P.length >= 478) {
-      latest = features(P, bs); latestT = now; lastPts = P;
-      const fw = Math.max(Math.hypot(P[454][0] - P[234][0], P[454][1] - P[234][1]), Math.hypot(P[152][0] - P[10][0], P[152][1] - P[10][1]) * 0.72) / W, k = now - face.t > 1500 ? 1 : 0.35;
-      face.x += ((P[234][0] + P[454][0]) / 2 / W - face.x) * k; face.y += ((P[10][1] + P[152][1]) / 2 / W - face.y) * k; face.w += (fw - face.w) * k * 0.6; face.t = now;
-    }
-    noFaceSince = 0;
-  } else {
-    lastPts = null;
-    if (!noFaceSince) noFaceSince = now;
-  }
+  const L = res.faceLandmarks && res.faceLandmarks[0], bs = {}; let P = null;
+  if (L) { P = L.map((q) => [(1 - q.x) * W, q.y * H]); P.W = W; P.H = H; if (res.faceBlendshapes && res.faceBlendshapes.length) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score; }      // 거울로 뒤집기
+  gotFace(P, bs, now, W);
   handTurn = true;
 }
 

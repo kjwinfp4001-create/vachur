@@ -72,6 +72,20 @@ export function easePose(p, q, dt) {
   for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const d = q.f[i][j] - p.f[i][j]; p.f[i][j] += d * rate(d, 0.16, dt); }
   for (let i = 0; i < 3; i++) { const k = rate(Math.hypot(...p.th[i].map((v, j) => q.th[i][j] - v)), 0.16, dt); p.th[i] = norm(lin(p.th[i], 1 - k, q.th[i], k)); }
 }
+export const copyPose = (p) => ({ R: p.R.slice(), f: p.f.map((v) => v.slice()), th: p.th.map((v) => v.slice()) });
+// p를 q 쪽으로 k만큼 (0~1)
+export function mixPose(p, q, k) {
+  if (k <= 0) return; const R = p.R.map((v, i) => v + (q.R[i] - v) * k), y = norm([R[1], R[4], R[7]]); let x = [R[0], R[3], R[6]]; x = norm(lin(x, 1, y, -dot(x, y))); p.R = cols(x, y, cross(x, y));
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) p.f[i][j] += (q.f[i][j] - p.f[i][j]) * k;
+  for (let i = 0; i < 3; i++) p.th[i] = norm(lin(p.th[i], 1 - k, q.th[i], k));
+}
+// 새로 본 자세(q)를 받아들이되 작은 흔들림은 덜 믿음. gap: 지난번부터 지난 시간(초)
+const trust = (d, w, gap) => { const s = Math.min(d / w, 1); return 1 - Math.exp(-gap * (9 + 60 * s * s)); };
+export function filterPose(p, q, gap) {
+  const k = trust(Math.hypot(...p.R.map((v, i) => q.R[i] - v)), 0.34, gap), R = p.R.map((v, i) => v + (q.R[i] - v) * k), y = norm([R[1], R[4], R[7]]); let x = [R[0], R[3], R[6]]; x = norm(lin(x, 1, y, -dot(x, y))); p.R = cols(x, y, cross(x, y));
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const d = q.f[i][j] - p.f[i][j]; p.f[i][j] += d * trust(Math.abs(d), 0.24, gap); }
+  for (let i = 0; i < 3; i++) { const m = trust(Math.hypot(...p.th[i].map((v, j) => q.th[i][j] - v)), 0.24, gap); p.th[i] = norm(lin(p.th[i], 1 - m, q.th[i], m)); }
+}
 // 뼈마다 [방향, 자리]
 function solve(p, stub) {
   const out = new Array(17); out[1] = [p.R, [0, 0, 0]];

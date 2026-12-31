@@ -1,5 +1,5 @@
 // 두 손 추적: 몸(팔꿈치·손목)을 같이 봐서 왼손·오른손을 정하고, 손이 겹쳐서 안 보이면 손목 자리를 따라 잘라서 다시 찾음
-import { poseFrom } from './hand.js?v=1231h';
+import { poseFrom } from './hand.js?v=1231i';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const hyp = Math.hypot, dist = (a, b) => hyp(a[0] - b[0], a[1] - b[1]);
 const HAND = ['./hand_landmarker.task', 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'];
@@ -69,10 +69,15 @@ export function oneHeart(P, w) {
   return 1 / (1 + Math.exp(-o));
 }
 
+// 얼굴 자리 (거울 화면, 너비 기준 비율): 손 자리를 얼굴 크기로 재는 데 씀. at(i) = 얼굴 점 i
+export function faceBox(b, at, W, now) {
+  const l = at(234), r = at(454), u = at(10), d = at(152), fw = Math.max(dist(l, r), dist(u, d) * 0.72) / W, k = now - b.t > 1500 ? 1 : 0.35;
+  b.x += ((l[0] + r[0]) / 2 / W - b.x) * k; b.y += ((u[1] + d[1]) / 2 / W - b.y) * k; b.w += (fw - b.w) * k * 0.6; b.t = now;
+}
 export class HandTracker {
   constructor() {
     this.on = true; this.err = ''; this.loading = null; this.full = null; this.pose = null; this.crop = null; this.ms = 0; this.seen = null; this.seenT = 0; this.pts = null; this.body = null;
-    this.prev = { L: null, R: null }; this.back = { L: null, R: null }; this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = Z; this.cx = this.cv.getContext('2d', { willReadFrequently: false });
+    this.prev = { L: null, R: null }; this.back = { L: null, R: null }; this.cv = typeof document === 'undefined' ? new OffscreenCanvas(Z, Z) : document.createElement('canvas'); this.cv.width = this.cv.height = Z; this.cx = this.cv.getContext('2d', { willReadFrequently: false });
     this.skip = 0; this.n = 0; this.acc = { L: null, R: null }; this.cand = { L: null, R: null }; this.front = 'R'; this.stat = { full: 0, crop: 0, hold: 0 };
   }
   // 파일만 먼저 한꺼번에 받아 두기
