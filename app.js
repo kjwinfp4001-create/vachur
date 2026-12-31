@@ -1,6 +1,6 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { loadHand, renderHand, pasteHand, makePose, easePose, orient, spinZ, facing } from './hand.js?v=1231e';
-import { HandTracker } from './handtrack.js?v=1231e';
+import { HEART, loadHand, renderHand, pasteHand, makePose, easePose, orient, spinZ, facing } from './hand.js?v=1231f';
+import { HandTracker } from './handtrack.js?v=1231f';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -14,7 +14,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=1231e';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=1231f';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -697,7 +697,7 @@ function raiseArm(p, B, s, hd, run, as, ae) {
     const r = Math.hypot(ex - S[0], ey - S[1]), L1 = Math.hypot(E[0] - S[0], E[1] - S[1]); if (r > L1) { ex = S[0] + (ex - S[0]) * L1 / r; ey = S[1] + (ey - S[1]) * L1 / r; }
     ey = Math.max(ey, S[1] + 215);
     d = Math.hypot(W[0] - ex, W[1] - ey);
-    return [[ex, ey], Math.atan2(W[1] - ey, W[0] - ex), clamp(d, L2 * 0.55, L2 * 1.04)];
+    return [[ex, ey], Math.atan2(W[1] - ey, W[0] - ex), clamp(d, L2 * (0.55 - 0.15 * (hd.two || 0)), L2 * (1.04 + 0.3 * (hd.two || 0)))];
   };
   const T = hd.pos, bow = Math.sin(Math.PI * e) * 150, W = [Wr[0] + (T[0] - Wr[0]) * e - bow, Wr[1] + (T[1] - Wr[1]) * e];
   const [E2, th, len] = ik(W), fin = ik(T)[1];
@@ -722,11 +722,12 @@ function raiseArm(p, B, s, hd, run, as, ae) {
     const VW4 = [CX0, CY0, VW, VH], hand = nw > 0, hi = sstep(0.12, 0.36, e), flip = (X, Y) => { const dx = X - E[0], dy = Y - E[1], u = (dx * ux + dy * uy) * sL, v = (dx * uy - dy * ux) * sC; return [E2[0] + u * vx - v * vy, E2[1] + u * vy + v * vx]; };
     if (hand) {
       const l = len - (1 - nw) * 235, wx = E2[0] + vx * l, wy = E2[1] + vy * l, X = right ? 1727 - wx : wx, r = B.arm(mx_(X), my_(wy), right, 1);
-      const X1 = right ? 1727 - (wx + vx * 10) : wx + vx * 10, r1 = B.arm(mx_(X1), my_(wy + vy * 10), right, 1);
-      const roll = th - fin;                                    // 팔이 올라오는 동안 손도 팔뚝을 따라 돎 (왼쪽 기준 화면각 → 손 좌표각)
+      const X1 = right ? 1727 - (wx + vx * 10) : wx + vx * 10, r1 = B.arm(mx_(X1), my_(wy + vy * 10), right, 1), k2 = hd.two || 0;
+      if (k2 > 0) { const g = B.at(mx_(X), my_(wy), 512, 1010); for (const i of [0, 1]) { const d = (g[i] - r[i]) * k2; r[i] += d; r1[i] += d; } }      // 두 손 하트는 몸 한가운데에 같이 붙여서 안 벌어지게
+      const roll = th - fin + (right ? -1 : 1) * p.body_roll * k2;                                    // 팔이 올라오는 동안 손도 팔뚝을 따라 돎 (왼쪽 기준 화면각 → 손 좌표각)
       let HR = hd.pose.R; const hl = Math.hypot(HR[1], HR[4]);
       if (hl > 0.35) { // 손목이 꺾일 수 있는 만큼만
-        const d0 = Math.atan2(-HR[4], -HR[1]) - fin, d = Math.atan2(Math.sin(d0), Math.cos(d0)), over = Math.abs(d) - (1.15 + 0.7 * (hd.fore ? hd.fore[3] * clamp((0.95 - hd.fore[2]) / 0.35, 0, 1) : 0.3)); if (over > 0) HR = spinZ(HR, -Math.sign(d) * over * sstep(0.35, 0.7, hl));
+        const d0 = Math.atan2(-HR[4], -HR[1]) - fin, d = Math.atan2(Math.sin(d0), Math.cos(d0)), over = Math.abs(d) - (1.15 + 0.7 * (hd.fore ? hd.fore[3] * clamp((0.95 - hd.fore[2]) / 0.35, 0, 1) : 0.3)) - 3 * k2 - (hd.one ? 3 : 0); if (over > 0) HR = spinZ(HR, -Math.sign(d) * over * sstep(0.35, 0.7, hl));
       }
       renderHand(s, { ...hd.pose, R: spinZ(HR, roll) }, r, HAND.size * hd.size, [r1[0] - r[0], r1[1] - r[1]], 2.1, canvas.width / VW); gl.useProgram(prog); gl.activeTexture(gl.TEXTURE0);
     }
@@ -1084,15 +1085,27 @@ class Motion {
       const show = p.pad < 0.01 && !showPad ? this.handIn : null; let kk = 0;
       for (const s of ['L', 'R']) {
         const h = this.hd[s], q = show && show[mirror ? s : s === 'L' ? 'R' : 'L'];
+        if (q && !q.pose && (show.two || q.heart)) q.pose = { ...(show.two ? HEART.two : HEART.one) };
         // 손가락은 못 봤지만 손목이 확실히 보이면 편한 손 모양으로 올림
         if (q && !q.pose && !(h.pose && h.u > 0)) { h.wait = (h.wait || 0) + dt; if (h.wait > 0.5 && q.sure > 0.85 && q.down < 2.3) q.pose = makePose('relax', facing(q.dir)); } else h.wait = 0;
         if (q && (q.pose || (h.pose && h.u > 0))) {
           h.gone = 0;
           const T = [HAND.cx - HAND.kx * q.out, HAND.cy + HAND.ky * (q.down < 1.5 ? q.down : 1.5 + (q.down - 1.5) * 0.66)]; T[0] = clamp(T[0], 120, 1010); T[1] = clamp(T[1], 690, 1640);
           let tg = q.pose; if (tg) h.last = tg; else { const b = h.last || h.pose; tg = { R: spinZ(b.R, clamp(q.turn || 0, -1.2, 1.2)), f: b.f, th: b.th }; }   // 가려진 손: 손가락은 그대로, 자리와 각도만 몸을 따라감
+          // 손 하트: 모양은 정해 둔 하트로, 자리와 기울기는 카메라대로
+          const two = show.two, hk = HAND.size * 1.12 / 0.9; h.one = !!q.heart && !two;
+          if (two) {
+            const D = -HEART.two.tip[0] * hk, yc = (HEART.two.tip[1] + HEART.two.thumb[1]) / 2 * hk, ml = mirror ? 1 : -1, tl = two.tilt * ml, c = Math.cos(tl), sn = Math.sin(tl), sg = s === 'R' ? 1 : -1;
+            const CX = 864 + HAND.kx * clamp(two.x * ml, -1.1, 1.1), CY = clamp(HAND.cy + HAND.ky * (two.y < 1.5 ? two.y : 1.5 + (two.y - 1.5) * 0.66), 560, 1330), X = CX + c * D * sg - sn * yc, Y = CY + sn * D * sg + c * yc;
+            T[0] = s === 'R' ? 1727 - X : X; T[1] = Y; tg = { ...HEART.two, R: spinZ(HEART.two.R, -tl * sg) };
+          } else if (q.heart) {
+            const m = [(HEART.one.tip[0] + HEART.one.thumb[0]) / 2 * hk, (HEART.one.tip[1] + HEART.one.thumb[1]) / 2 * hk], g = q.heart;
+            T[0] = clamp(HAND.cx - HAND.kx * g.out + m[0], 120, 1010); T[1] = clamp(HAND.cy + HAND.ky * (g.down < 1.5 ? g.down : 1.5 + (g.down - 1.5) * 0.66) + m[1], 690, 1500); tg = { ...HEART.one, R: spinZ(HEART.one.R, g.roll) };
+          }
+          h.two = clamp((h.two || 0) + (two ? dt : -dt) / 0.2, 0, 1); if (two || h.one) h.size += (1.12 - h.size) * (1 - Math.exp(-dt / 0.1));
           if (h.u <= 0 || !h.pose) { h.pos = T.slice(); h.pose = { R: tg.R.slice(), f: tg.f.map((v) => v.slice()), th: tg.th.map((v) => v.slice()) }; h.size = q.size || 1; h.fore = null; }
           const d = Math.hypot(T[0] - h.pos[0], T[1] - h.pos[1]), a = 1 - Math.exp(-dt / ((q.held ? 0.09 : 0.045) + 0.09 * Math.exp(-((d / 22) ** 2))));     // 작은 떨림은 더 눌러 줌
-          h.pos[0] += (T[0] - h.pos[0]) * a; h.pos[1] += (T[1] - h.pos[1]) * a; if (q.size) h.size += (q.size - h.size) * (1 - Math.exp(-dt / 0.3));
+          h.pos[0] += (T[0] - h.pos[0]) * a; h.pos[1] += (T[1] - h.pos[1]) * a; if (q.size && !two && !h.one) h.size += (q.size - h.size) * (1 - Math.exp(-dt / 0.3));
           if (q.fore) { const v = [q.fore[0], q.fore[1], q.foreK, q.foreC]; if (!h.fore) h.fore = v; else { const k = 1 - Math.exp(-dt / 0.11); for (let i = 0; i < 4; i++) h.fore[i] += (v[i] - h.fore[i]) * k; } } else if (h.fore) h.fore[3] *= Math.exp(-dt / 0.3);
           easePose(h.pose, tg, dt);
         } else h.gone += dt;
@@ -1492,7 +1505,7 @@ function detect(now) {
 
 // ------------------------------------------------------------ 데모 (가짜 추적값)
 function demoRaw(t) {
-  t = t % 40;
+  t = t % 47;
   const r = { yaw: 0, pitch: 0.45, roll: 0, cx: 0.04 * Math.sin(t * 0.7), cy: 0, blinkL: 0, blinkR: 0, gx: 0, gy: 0.05,
     jaw: 0, mg: 0, brow: 0.1, smile: 0, funnel: 0, pucker: 0, stretch: 0, wide: 0 };
   const bump = (a, b) => (t > a && t < b ? Math.sin((t - a) / (b - a) * Math.PI) : 0);
@@ -1512,7 +1525,9 @@ function demoRaw(t) {
 
 // 데모용 손: 하나~다섯 세기 → 손 흔들기 → 브이 → 주먹·오케이
 function demoHands(t) {
-  t = t % 40 - 21; if (t < 0.3 || t > 18.4) return null;
+  t = t % 47 - 21; if (t < 0.3 || t > 25.4) return null;
+  if (t > 22) return { L: { held: true, sure: 1, out: 0, down: 0 }, R: { held: true, sure: 1, out: 0, down: 0 }, two: { x: 0.15 * Math.sin(t * 1.6), y: 1.75 + 0.06 * Math.sin(t * 3), tilt: 0.12 * Math.sin(t * 1.6) } };
+  if (t > 18.4) return { R: { held: true, sure: 1, out: 1.6, down: 1.3, heart: { out: 1.45, down: 0.75 + 0.05 * Math.sin(t * 4), roll: 0.15 * Math.sin(t * 3) } } };
   const H = (n, out, down, yaw = 0, pitch = 0, roll = 0) => ({ pose: makePose(n, orient(yaw, pitch, roll)), out, down, size: 1 });
   if (t < 5) return { R: H(['one', 'two', 'three', 'four', 'open'][Math.min(4, Math.floor((t - 0.3) / 0.9))], 1.75, 1.35, 0.1, 0, -0.06) };
   if (t < 8) return { R: H('open', 1.75 + 0.12 * Math.sin(t * 9), 1.3, 0.1, 0, -0.38 * Math.sin(t * 9)) };
@@ -1709,11 +1724,11 @@ function statusText(now) {
   if (now < flashUntil) return flashMsg;
   if (lmLoading) return statusMsg;
   if (src.kind === 'none') return '대기 중 — 📷 카메라 켜기, 🧪 샘플 얼굴 시험, ▶ 자동 데모 중 하나를 눌러 보세요';
-  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 웃기 → 윙크·깜빡 → 위 보기 → 깜짝 → 손가락 세기·흔들기·브이·두 손 겹치기)';
+  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 웃기 → 윙크·깜빡 → 위 보기 → 깜짝 → 손가락 세기·흔들기·브이·두 손 겹치기·손 하트)';
   if (!landmarker) return statusMsg;
   const who = { camera: '카메라', image: '사진(시뮬)', video: '영상' }[src.kind];
   if (latest && now - latestT < 600) return `✅ 추적 중 — ${who} · ${trackFps.toFixed(0)}fps · ${delegateUsed === 'GPU' ? 'GPU' : 'CPU'}`
-    + (motion.neutral ? '' : ' · 정면 맞추는 중…') + (!hands.on ? '' : hands.loading ? ' · 손 인식 불러오는 중…' : hands.err ? ' · 손 인식 안 됨' : hands.seen ? ' · ' + ['L', 'R'].filter((k) => hands.seen[k]).map((k) => (k === 'L' ? '왼손' : '오른손') + (hands.seen[k].held ? '(가려짐)' : '')).join('·') : '');
+    + (motion.neutral ? '' : ' · 정면 맞추는 중…') + (!hands.on ? '' : hands.loading ? ' · 손 인식 불러오는 중…' : hands.err ? ' · 손 인식 안 됨' : hands.seen ? ' · ' + ['L', 'R'].filter((k) => hands.seen[k]).map((k) => (k === 'L' ? '왼손' : '오른손') + (hands.seen[k].held ? '(가려짐)' : '')).join('·') + (hands.seen.two || (hands.seen.L || {}).heart || (hands.seen.R || {}).heart ? ' · 손 하트!' : '') : '');
   if (src.kind === 'camera' && video.readyState < 2) return '카메라 화면 기다리는 중…';
   return `얼굴이 안 보여요 (${who}) — 밝은 곳에서 정면으로`;
 }
