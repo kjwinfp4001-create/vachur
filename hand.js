@@ -1,5 +1,5 @@
 // 손: 손가락 하나하나 따로 굽히는 입체 손 (만화 색칠 + 테두리). 좌표: x=새끼 쪽, y=손끝 쪽, z=손바닥 쪽, 손 길이 약 100
-const BONES = [{"p":[0.0,0.0,0.0],"R":[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],"L":0.0},{"p":[0.0,0.0,0.0],"R":[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],"L":47.0},{"p":[-9.5,10.0,2.5],"R":[0.67993,-0.5724,0.45832,0.64615,0.76319,-0.00542,-0.34669,0.29983,0.88877],"L":18.3439},{"p":[-20.0,24.0,8.0],"R":[0.75037,-0.41403,0.51529,0.47172,0.88149,0.02135,-0.46306,0.22705,0.85675],"L":14.9746},{"p":[-26.2,37.2,11.4],"R":[0.7801,-0.28259,0.5582,0.31776,0.9475,0.0356,-0.53896,0.14961,0.82894],"L":12.0316},{"p":[-14.2,45.5,0.0],"R":[0.99144,-0.13053,0.0,0.13053,0.99144,0.0,0.0,0.0,1.0],"L":22.5},{"p":[-17.1368,67.8075,0.0],"R":[0.99144,-0.13053,0.0,0.13053,0.99144,0.0,0.0,0.0,1.0],"L":14.5},{"p":[-19.0295,82.1835,0.0],"R":[0.99144,-0.13053,0.0,0.13053,0.99144,0.0,0.0,0.0,1.0],"L":12.5},{"p":[-4.6,47.5,-0.6],"R":[0.99985,-0.01745,0.0,0.01745,0.99985,0.0,0.0,0.0,1.0],"L":24.5},{"p":[-5.0276,71.9963,-0.6],"R":[0.99985,-0.01745,0.0,0.01745,0.99985,0.0,0.0,0.0,1.0],"L":16.5},{"p":[-5.3155,88.4938,-0.6],"R":[0.99985,-0.01745,0.0,0.01745,0.99985,0.0,0.0,0.0,1.0],"L":13.5},{"p":[5.0,45.5,-0.3],"R":[0.9954,0.09585,0.0,-0.09585,0.9954,0.0,0.0,0.0,1.0],"L":22.5},{"p":[7.1565,67.8964,-0.3],"R":[0.9954,0.09585,0.0,-0.09585,0.9954,0.0,0.0,0.0,1.0],"L":15.5},{"p":[8.6421,83.3251,-0.3],"R":[0.9954,0.09585,0.0,-0.09585,0.9954,0.0,0.0,0.0,1.0],"L":13.0},{"p":[13.8,40.5,0.4],"R":[0.97237,0.23345,0.0,-0.23345,0.97237,0.0,0.0,0.0,1.0],"L":17.5},{"p":[17.8853,57.5165,0.4],"R":[0.97237,0.23345,0.0,-0.23345,0.97237,0.0,0.0,0.0,1.0],"L":11.5},{"p":[20.5699,68.6987,0.4],"R":[0.97237,0.23345,0.0,-0.23345,0.97237,0.0,0.0,0.0,1.0],"L":11.0}];
+const BONES = [{"p":[0.0,0.0,0.0],"R":[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],"L":0.0},{"p":[0.0,0.0,0.0],"R":[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],"L":47.0},{"p":[-9.5,10.0,2.5],"R":[0.67993,-0.5724,0.45832,0.64615,0.76319,-0.00542,-0.34669,0.29983,0.88877],"L":18.3439},{"p":[-20.0,24.0,8.0],"R":[0.75037,-0.41403,0.51529,0.47172,0.88149,0.02135,-0.46306,0.22705,0.85675],"L":14.9746},{"p":[-26.2,37.2,11.4],"R":[0.7801,-0.28259,0.5582,0.31776,0.9475,0.0356,-0.53896,0.14961,0.82894],"L":12.0316},{"p":[-14.2,45.5,0.0],"R":[0.99144,-0.13053,0.0,0.13053,0.99144,0.0,0.0,0.0,1.0],"L":24.0},{"p":[-17.3326,69.2947,0.0],"R":[0.99144,-0.13053,0.0,0.13053,0.99144,0.0,0.0,0.0,1.0],"L":15.5},{"p":[-19.3558,84.6621,0.0],"R":[0.99144,-0.13053,0.0,0.13053,0.99144,0.0,0.0,0.0,1.0],"L":13.6},{"p":[-4.6,47.5,-0.6],"R":[0.99985,-0.01745,0.0,0.01745,0.99985,0.0,0.0,0.0,1.0],"L":26.0},{"p":[-5.0538,73.496,-0.6],"R":[0.99985,-0.01745,0.0,0.01745,0.99985,0.0,0.0,0.0,1.0],"L":17.5},{"p":[-5.3592,90.9934,-0.6],"R":[0.99985,-0.01745,0.0,0.01745,0.99985,0.0,0.0,0.0,1.0],"L":14.6},{"p":[5.0,45.5,-0.3],"R":[0.9954,0.09585,0.0,-0.09585,0.9954,0.0,0.0,0.0,1.0],"L":24.0},{"p":[7.3003,69.3895,-0.3],"R":[0.9954,0.09585,0.0,-0.09585,0.9954,0.0,0.0,0.0,1.0],"L":16.5},{"p":[8.8818,85.8135,-0.3],"R":[0.9954,0.09585,0.0,-0.09585,0.9954,0.0,0.0,0.0,1.0],"L":14.0},{"p":[13.8,40.5,0.4],"R":[0.97237,0.23345,0.0,-0.23345,0.97237,0.0,0.0,0.0,1.0],"L":18.6},{"p":[18.1421,58.5861,0.4],"R":[0.97237,0.23345,0.0,-0.23345,0.97237,0.0,0.0,0.0,1.0],"L":12.4},{"p":[21.0368,70.6435,0.4],"R":[0.97237,0.23345,0.0,-0.23345,0.97237,0.0,0.0,0.0,1.0],"L":11.8}];
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -34,6 +34,10 @@ export const POSES = {
   up: { f: [0.02, 0, -0.02, -0.05].map((s) => fin(s, FI)), th: TH.up }, ok: { f: [fin(0.0, [0.75, 1.05, 0.55]), fin(0, [0.25, 0.25, 0.1]), fin(-0.08, [0.14, 0.15, 0.08]), fin(-0.2, [0.08, 0.1, 0.06])], th: TH.ok },
 };
 export const makePose = (n, R) => ({ R: R || rotX(0), f: POSES[n].f.map((v) => v.slice()), th: POSES[n].th.map(norm) });
+// 화면에서 도는 만큼 손 전체를 돌리기
+export const spinZ = (R, a) => { const c = Math.cos(a), s = Math.sin(a); return [c * R[0] - s * R[3], c * R[1] - s * R[4], c * R[2] - s * R[5], s * R[0] + c * R[3], s * R[1] + c * R[4], s * R[2] + c * R[5], R[6], R[7], R[8]]; };
+// 손끝이 d(손 좌표) 쪽을 보고 손등이 비스듬히 보이는 방향
+export const facing = (d) => spinZ(orient(2.2, 0, 0), Math.atan2(d[1], d[0]) - Math.PI / 2);
 export const orient = (yaw, pitch, roll) => mul(rotZ(roll), mul(rotX(pitch), rotY(yaw)));
 
 // 손 점 21개(x 오른쪽, y 위, z 앞, 새끼가 +x 쪽인 손) → 자세
@@ -93,7 +97,7 @@ void main(){
     vec4 r0=u_b[b*3], r1=u_b[b*3+1], r2=u_b[b*3+2];
     q+=w*vec3(dot(r0,p),dot(r1,p),dot(r2,p)); n+=w*vec3(dot(r0.xyz,a_n),dot(r1.xyz,a_n),dot(r2.xyz,a_n)); }
   n=normalize(n); float pk=1.0+q.z*0.0016; q.xy*=pk;
-  if(u_line>0.0){ q.xy+=n.xy/max(length(n.xy),0.25)*u_line; q.z-=1.1; }
+  if(u_line>0.0){ q.xy+=n.xy/max(length(n.xy),0.25)*u_line; q.z-=1.1+max(0.0,a_ex.z*21.0-5.0)*0.28+3.0*max(0.0,a_ex.w); }
   vec2 c=vec2(u_root.x+u_root.w*q.x*u_root.z, u_root.y-q.y*u_root.z), s=(c-u_view.xy)/u_view.zw;
   gl_Position=vec4(s.x*2.0-1.0,1.0-s.y*2.0,-q.z/170.0,1.0);
   v_n=vec3(n.x*u_root.w,n.y,n.z); v_r=p.xyz; v_ex=a_ex; v_rn=a_n.z; }`;
@@ -104,11 +108,14 @@ float arc(float d,float w){ return 1.0-smoothstep(w*0.55,w,abs(d)); }
 void main(){
   if(u_line>0.0){ gl_FragColor=vec4(INK,1.0); return; }
   vec3 n=normalize(v_n); if(n.z<0.0) n=-n; float d=dot(n,normalize(vec3(-0.42,0.62,0.66)));
-  vec3 base=vec3(1.0,0.947,0.902), mid=vec3(1.0,0.890,0.835), low=vec3(0.957,0.755,0.722);
-  base=mix(base,vec3(1.0,0.872,0.835),0.55*clamp(v_ex.y,0.0,1.0));
-  vec3 c=mix(mid,base,smoothstep(0.30,0.36,d)); c=mix(low,c,smoothstep(-0.12,-0.05,d));
+  // 색: 게임패드 든 손 그림과 같은 살색 → 분홍 그늘, 손끝·손가락 사이·아래쪽일수록 분홍
+  vec3 base=vec3(1.0,0.950,0.905), mid=vec3(1.0,0.878,0.822), low=vec3(0.945,0.715,0.680);
+  float tip=clamp(v_ex.y,0.0,1.0), ao=clamp(v_ex.w,0.0,1.0);
+  float e1=d-0.10*tip-0.55*ao, e2=d-0.16*tip-0.75*ao;
+  vec3 c=mix(mid,base,smoothstep(0.24,0.40,e1)); c=mix(low,c,smoothstep(-0.20,0.06,e2));
+  c=mix(c,vec3(0.985,0.770,0.735),0.42*tip*tip); c=mix(c,vec3(0.96,0.76,0.72),0.35*smoothstep(0.35,0.9,ao));
   // 손톱
-  float q=v_ex.x; if(q>0.0){ vec3 k=mix(vec3(1.0,0.80,0.79),vec3(1.0,0.93,0.92),smoothstep(0.35,0.5,d)); c=mix(vec3(0.86,0.55,0.55),k,smoothstep(0.10,0.17,q)); }
+  float q=v_ex.x; if(q>0.0){ vec3 k=mix(vec3(0.985,0.765,0.745),vec3(1.0,0.90,0.88),smoothstep(0.30,0.55,d)); c=mix(vec3(0.83,0.50,0.50),k,smoothstep(0.08,0.17,q)); }
   // 손금
   if(v_rn>0.25){ float y=v_r.y,x=v_r.x;
     float a=arc(length(vec2(x+22.0,y-12.0))-20.0,0.62)*step(-17.0,x)*smoothstep(6.0,13.0,y)*(1.0-smoothstep(28.0,32.0,y));
@@ -135,25 +142,54 @@ export async function loadHand(gl, av) {
   const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, buf.slice(0, o), gl.STATIC_DRAW);
   const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, buf.slice(o, o + nf * 6), gl.STATIC_DRAW);
   const U = {}; for (const n of ['u_b', 'u_view', 'u_root', 'u_line', 'u_px']) U[n] = gl.getUniformLocation(pr, n);
-  G = { gl, pr, at, vb, ib, n: nf * 3, U, m: new Float32Array(17 * 12) };
+  const q = { p: gl.createProgram(), b: gl.createBuffer() };
+  gl.attachShader(q.p, mk(gl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 v; uniform vec4 r; void main(){ v=a; gl_Position=vec4(r.xy+a*r.zw,0.0,1.0); }'));
+  gl.attachShader(q.p, mk(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec2 v; uniform sampler2D t; uniform vec4 s; uniform float l; void main(){ vec4 c=texture2D(t,v,l); if(s.w>1.5&&c.a<0.6) discard; gl_FragColor=s.w>0.5&&s.w<1.5?vec4(mix(vec3(1.0),s.rgb,c.a),1.0):c; }'));
+  gl.linkProgram(q.p); q.a = gl.getAttribLocation(q.p, 'a'); for (const n of ['r', 's', 'l']) q[n] = gl.getUniformLocation(q.p, n);
+  gl.bindBuffer(gl.ARRAY_BUFFER, q.b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  const fb = {}; for (const s of ['L', 'R']) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); fb[s] = { t, f: gl.createFramebuffer(), d: gl.createRenderbuffer(), size: 0 };
+  }
+  G = { gl, pr, at, vb, ib, n: nf * 3, U, m: new Float32Array(17 * 12), q, fb };
 }
-// side 'R' = 화면 오른쪽 손. root=손목 자리(화면 좌표), s=배율, stub=팔뚝에서 손목으로 오는 방향(화면, y 아래)
-export function drawHand(side, pose, root, s, stub, view, line, back) {
-  const { gl, pr, at, U, m } = G, fl = side === 'R' ? 1 : -1;
-  const sd = norm([stub[0] * fl, -stub[1], 0]), B = solve(pose, sd);
+// 손 하나를 따로 크게 그려 두기 (줄여서 붙이면 테두리가 매끈하고, 그림자로도 씀)
+// side 'R' = 화면 오른쪽 손. root=손목 자리(화면 좌표), s=배율, stub=팔뚝에서 손목으로 오는 방향(화면, y 아래), px=화면 1칸의 픽셀 수
+export function renderHand(side, pose, root, s, stub, line, px) {
+  const { gl, pr, at, U, m } = G, fl = side === 'R' ? 1 : -1, T = G.fb[side];
+  const sd = norm([stub[0] * fl, -stub[1], 0]), B = solve(pose, sd), half = 86 * s, cx = root[0] + pose.R[1] * fl * 44 * s, cy = root[1] - pose.R[4] * 44 * s, view = [cx - half, cy - half, half * 2, half * 2];
+  const size = px * half * 2 * 1.5 > 640 ? 1024 : 512;
   for (let i = 0; i < 17; i++) {
     const [M, o] = B[i], b = BONES[i], A = mul(M, tr(b.R)), t = sub(o, mv(A, b.p));
     for (let r = 0; r < 3; r++) { m[i * 12 + r * 4] = A[r * 3]; m[i * 12 + r * 4 + 1] = A[r * 3 + 1]; m[i * 12 + r * 4 + 2] = A[r * 3 + 2]; m[i * 12 + r * 4 + 3] = t[r]; }
   }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.f);
+  if (T.size !== size) {
+    T.size = size; gl.bindTexture(gl.TEXTURE_2D, T.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, T.d); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, size, size);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.t, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, T.d);
+  }
+  gl.viewport(0, 0, size, size); gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.useProgram(pr); gl.bindBuffer(gl.ARRAY_BUFFER, G.vb);
   for (const [l, n, t, nd, o] of at) if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, t, nd, 0, o); }
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, G.ib);
   gl.uniform4fv(U.u_b, m); gl.uniform4f(U.u_view, ...view); gl.uniform4f(U.u_root, root[0], root[1], s, fl);
-  gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.frontFace(fl > 0 ? gl.CCW : gl.CW);
-  gl.uniform1f(U.u_px, line * gl.drawingBufferWidth / view[2]);
+  gl.frontFace(fl > 0 ? gl.CCW : gl.CW);
+  gl.uniform1f(U.u_px, line * size / view[2]);
   gl.uniform1f(U.u_line, 0); gl.disable(gl.CULL_FACE); gl.drawElements(gl.TRIANGLES, G.n, gl.UNSIGNED_SHORT, 0);
   gl.uniform1f(U.u_line, line / s); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.drawElements(gl.TRIANGLES, G.n, gl.UNSIGNED_SHORT, 0);
-  gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
   for (const [l] of at) if (l >= 0) gl.disableVertexAttribArray(l);
-  gl.useProgram(back);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+  gl.bindTexture(gl.TEXTURE_2D, T.t); gl.generateMipmap(gl.TEXTURE_2D);
+  T.rect = view; T.lod = Math.log2(size / view[2] / px);
+}
+// 그려 둔 손 붙이기. shadow 를 주면 [옆, 아래, 번짐, r, g, b] 그림자로
+export function pasteHand(side, view, back, shadow, mask) {
+  const { gl, q } = G, T = G.fb[side], [x, y, w, h] = T.rect, dx = shadow ? shadow[0] : 0, dy = shadow ? shadow[1] : 0;
+  gl.useProgram(q.p); gl.bindBuffer(gl.ARRAY_BUFFER, q.b); gl.enableVertexAttribArray(q.a); gl.vertexAttribPointer(q.a, 2, gl.FLOAT, false, 0, 0);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.t);
+  gl.uniform4f(q.r, (x + dx - view[0]) / view[2] * 2 - 1, 1 - (y + dy + h - view[1]) / view[3] * 2, w / view[2] * 2, h / view[3] * 2);
+  gl.uniform4f(q.s, shadow ? shadow[3] : 0, shadow ? shadow[4] : 0, shadow ? shadow[5] : 0, shadow ? 1 : mask ? 2 : 0); gl.uniform1f(q.l, shadow ? shadow[2] : -0.6);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.disableVertexAttribArray(q.a); gl.useProgram(back);
 }

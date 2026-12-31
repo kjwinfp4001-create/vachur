@@ -1,5 +1,6 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { loadHand, drawHand, makePose, poseFrom, easePose, orient } from './hand.js?v=1231d';
+import { loadHand, renderHand, pasteHand, makePose, easePose, orient, spinZ, facing } from './hand.js?v=1231e';
+import { HandTracker } from './handtrack.js?v=1231e';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -13,7 +14,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=1231d';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=1231e';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -100,8 +101,6 @@ const HAIR_FRONT = ['h_crown', 'h_sideL', 'h_sideR', 'h_bangL', 'h_bangR', 'h_ba
 const HAIR_KEY = { h_crown: 'crown', h_sideL: 'sideL', h_sideR: 'sideR', h_bangL: 'bangL', h_bangR: 'bangR', h_bangC: 'bangC' };
 const MODEL_URLS = ['./face_landmarker.task',
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'];
-const HAND_URLS = ['./hand_landmarker.task',
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'];
 const SAMPLE_URL = 'https://storage.googleapis.com/mediapipe-assets/business-person.png';
 const BGS = [['초록', [0, 1, 0, 1]], ['파랑', [0, 0, 1, 1]], ['흰색', [1, 1, 1, 1]], ['투명', [0, 0, 0, 0]]];
 
@@ -679,6 +678,10 @@ function drawArms(p, B) {
   for (const s of ['L', 'R']) R['m_fore' + s].draw(R.tex['fore' + s]);
 }
 
+const markStencil = (f) => {
+  gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); gl.colorMask(false, false, false, false); gl.uniform1f(uMode, 1);
+  f(); gl.colorMask(true, true, true, true); gl.uniform1f(uMode, 0); gl.disable(gl.STENCIL_TEST);
+};
 // 손 들기: 카메라 속 손 자리를 따라 팔꿈치가 접히고, 소매 끝에서 손가락이 따로 움직이는 손이 나옴
 function raiseArm(p, B, s, hd, run, as, ae) {
   const right = s === 'R', S = ARM2.sh, E = ARM2.elbow, e = sstep(0, 1, hd.u);
@@ -688,6 +691,9 @@ function raiseArm(p, B, s, hd, run, as, ae) {
   const ik = (W) => {                                          // 손목 자리 → [팔꿈치, 팔뚝 방향, 팔뚝 길이]
     let ex = Er[0] - 14 * e, ey = Er[1], d = Math.hypot(W[0] - ex, W[1] - ey);
     if (d > HAND.reach) { const q = d - HAND.reach; ex += (W[0] - ex) / d * q - 0.30 * q; ey += (W[1] - ey) / d * q; }
+    if (hd.fore && hd.fore[3] > 0.01) {                         // 카메라에서 본 팔뚝 방향대로 팔꿈치를 놓음
+      const fl = Math.hypot(hd.fore[0], hd.fore[1]) || 1, c = 0.85 * hd.fore[3] * e * clamp((hd.fore[2] - 0.35) / 0.4, 0.15, 1), r = HAND.reach * clamp(hd.fore[2], 0.6, 1); ex += (W[0] - hd.fore[0] / fl * r - ex) * c; ey += (W[1] - hd.fore[1] / fl * r - ey) * c; ex = Math.min(ex, S[0] + 210);
+    }
     const r = Math.hypot(ex - S[0], ey - S[1]), L1 = Math.hypot(E[0] - S[0], E[1] - S[1]); if (r > L1) { ex = S[0] + (ex - S[0]) * L1 / r; ey = S[1] + (ey - S[1]) * L1 / r; }
     ey = Math.max(ey, S[1] + 215);
     d = Math.hypot(W[0] - ex, W[1] - ey);
@@ -705,7 +711,7 @@ function raiseArm(p, B, s, hd, run, as, ae) {
     const hi = sstep(0.12, 0.36, e); if (hi < 1) R['m_armU' + s].draw(R.tex['armU' + s]);
     gl.uniform1f(uAlpha, hi); if (hi > 0) R['m_armU' + s].draw(R.tex['armUH' + s]); gl.uniform1f(uAlpha, 1);
   }
-  R.lateArms.push(() => {
+  R.lateArms.push([s, () => {
     const vx = Math.cos(th), vy = Math.sin(th), sL = (len - HAND.cuff) / l0, ux = Math.cos(A0), uy = Math.sin(A0), sC = 1 - 0.08 * e;
     const put = (X, Y) => { const dx = X - E[0], dy = Y - E[1], u = (dx * ux + dy * uy) * sL, v = (-dx * uy + dy * ux) * sC; return [E2[0] + u * vx - v * vy, E2[1] + u * vy + v * vx]; };
     const nw = sstep(0.10, 0.42, e);
@@ -713,23 +719,34 @@ function raiseArm(p, B, s, hd, run, as, ae) {
       const tuck = sstep(0, 0.13, e) * 270; run(R['m_hand' + s], right, (X, Y) => put(X - ux * tuck, Y - uy * tuck));
       R['m_hand' + s].draw(R.tex['hand' + s]);
     }
-    if (nw > 0) {
+    const VW4 = [CX0, CY0, VW, VH], hand = nw > 0, hi = sstep(0.12, 0.36, e), flip = (X, Y) => { const dx = X - E[0], dy = Y - E[1], u = (dx * ux + dy * uy) * sL, v = (dx * uy - dy * ux) * sC; return [E2[0] + u * vx - v * vy, E2[1] + u * vy + v * vx]; };
+    if (hand) {
       const l = len - (1 - nw) * 235, wx = E2[0] + vx * l, wy = E2[1] + vy * l, X = right ? 1727 - wx : wx, r = B.arm(mx_(X), my_(wy), right, 1);
       const X1 = right ? 1727 - (wx + vx * 10) : wx + vx * 10, r1 = B.arm(mx_(X1), my_(wy + vy * 10), right, 1);
-      const roll = th - fin;                                 // 팔이 올라오는 동안 손도 팔뚝을 따라 돎 (왼쪽 기준 화면각 → 손 좌표각)
-      const P = { ...hd.pose, R: spinZ(hd.pose.R, roll) };
-      drawHand(s, P, r, HAND.size * hd.size, [r1[0] - r[0], r1[1] - r[1]], [CX0, CY0, VW, VH], 2.6, prog);
-      gl.activeTexture(gl.TEXTURE0);
+      const roll = th - fin;                                    // 팔이 올라오는 동안 손도 팔뚝을 따라 돎 (왼쪽 기준 화면각 → 손 좌표각)
+      let HR = hd.pose.R; const hl = Math.hypot(HR[1], HR[4]);
+      if (hl > 0.35) { // 손목이 꺾일 수 있는 만큼만
+        const d0 = Math.atan2(-HR[4], -HR[1]) - fin, d = Math.atan2(Math.sin(d0), Math.cos(d0)), over = Math.abs(d) - (1.15 + 0.7 * (hd.fore ? hd.fore[3] * clamp((0.95 - hd.fore[2]) / 0.35, 0, 1) : 0.3)); if (over > 0) HR = spinZ(HR, -Math.sign(d) * over * sstep(0.35, 0.7, hl));
+      }
+      renderHand(s, { ...hd.pose, R: spinZ(HR, roll) }, r, HAND.size * hd.size, [r1[0] - r[0], r1[1] - r[1]], 2.1, canvas.width / VW); gl.useProgram(prog); gl.activeTexture(gl.TEXTURE0);
     }
-    const hi = sstep(0.12, 0.36, e);                            // 든 팔뚝은 뒤집어서 (불룩한 쪽이 바깥) 테두리까지 그린 그림으로
-    if (hi < 1) { run(R['m_fore' + s], right, put); R['m_fore' + s].draw(R.tex['fore' + s]); }
+    if (hi < 1) run(R['m_fore' + s], right, put); else run(R['m_fore' + s], right, flip);
+    // 몸에 드리우는 그림자 (캐릭터 위에만)
+    const mul = (on) => { if (on) gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); };
     if (hi > 0) {
-      const flip = (X, Y) => { const dx = X - E[0], dy = Y - E[1], u = (dx * ux + dy * uy) * sL, v = (dx * uy - dy * ux) * sC; return [E2[0] + u * vx - v * vy, E2[1] + u * vy + v * vx]; };
-      run(R['m_fore' + s], right, flip); gl.uniform1f(uAlpha, hi); R['m_fore' + s].draw(R.tex['foreH' + s]); gl.uniform1f(uAlpha, 1);
+      gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); mul(true);
+      gl.uniform1f(uMode, 2); gl.uniform1f(uBl, 2.6); gl.uniform1f(uAlpha, hi); gl.uniform3f(uSh, 0.80, 0.72, 0.86); gl.uniform4f(uView, CX0 - 4, CY0 - 15, VW, VH);
+      R['m_fore' + s].draw(R.tex['foreH' + s]); gl.uniform4f(uView, CX0, CY0, VW, VH); gl.uniform1f(uMode, 0); gl.uniform1f(uAlpha, 1);
+      if (hand) pasteHand(s, VW4, prog, [4, 12, 2.4, 0.80, 0.70, 0.80]);
+      mul(false); gl.disable(gl.STENCIL_TEST);
     }
-  });
+    if (hand) pasteHand(s, VW4, prog);
+    if (hi < 1) R['m_fore' + s].draw(R.tex['fore' + s]);
+    if (hi > 0) { if (hi < 1) run(R['m_fore' + s], right, flip); gl.uniform1f(uAlpha, hi); R['m_fore' + s].draw(R.tex['foreH' + s]); gl.uniform1f(uAlpha, 1); }
+    // 다른 팔 그림자가 이 팔 위에도 지게 표시
+    markStencil(() => { R['m_fore' + s].draw(R.tex['foreH' + s]); if (hand) pasteHand(s, VW4, prog, null, true); });
+  }]);
 }
-const spinZ = (R, a) => { const c = Math.cos(a), s = Math.sin(a); return [c * R[0] - s * R[3], c * R[1] - s * R[4], c * R[2] - s * R[5], s * R[0] + c * R[3], s * R[1] + c * R[4], s * R[2] + c * R[5], R[6], R[7], R[8]]; };
 
 // 몸통 변형: 허리에서 휘어 기울고, 가슴은 둥글게 돌고, 숨 쉴 때 어깨가 오르내림
 function bodyRig(p) {
@@ -904,7 +921,14 @@ function render(p, t, bg) {
     }
     R.mBird.draw(p.fox_blink ? R.tex.bird_blink : R.tex.bird);
   }
-  for (const f of R.lateArms) f();                             // 든 팔과 손은 맨 앞
+  if (R.lateArms.length) {
+    gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
+    markStencil(() => {
+      R.m_torso.draw(R.tex.torso); R.mNeck.draw(R.tex.neck); headM.draw(headT); R.mBird.draw(R.tex.bird); for (const a of R.lateArms) R['m_armU' + a[0]].draw(R.tex['armUH' + a[0]]);
+      if (tw > 0.5) { R['m_t_hair' + sd].draw(R.tex['t_hair' + sd]); R['m_t_back' + sd].draw(R.tex['t_back' + sd]); } else for (const n of HAIR_FRONT) R['m_' + n].draw(R.tex[n]);
+    });
+  }
+  R.lateArms.sort((a) => (a[0] === p.handFront ? 1 : -1)); for (const f of R.lateArms) f[1]();     // 든 팔과 손은 맨 앞 (겹치면 앞 손이 나중에)
 }
 
 // ------------------------------------------------------------ 움직임
@@ -1060,18 +1084,22 @@ class Motion {
       const show = p.pad < 0.01 && !showPad ? this.handIn : null; let kk = 0;
       for (const s of ['L', 'R']) {
         const h = this.hd[s], q = show && show[mirror ? s : s === 'L' ? 'R' : 'L'];
-        if (q) {
+        // 손가락은 못 봤지만 손목이 확실히 보이면 편한 손 모양으로 올림
+        if (q && !q.pose && !(h.pose && h.u > 0)) { h.wait = (h.wait || 0) + dt; if (h.wait > 0.5 && q.sure > 0.85 && q.down < 2.3) q.pose = makePose('relax', facing(q.dir)); } else h.wait = 0;
+        if (q && (q.pose || (h.pose && h.u > 0))) {
           h.gone = 0;
-          const T = [HAND.cx - HAND.kx * q.out, HAND.cy + HAND.ky * q.down]; T[0] = clamp(T[0], 120, 1010); T[1] = clamp(T[1], 690, 1640);
-          if (h.u <= 0 || !h.pose) { h.pos = T.slice(); h.pose = { R: q.pose.R.slice(), f: q.pose.f.map((v) => v.slice()), th: q.pose.th.map((v) => v.slice()) }; h.size = q.size; }
-          const d = Math.hypot(T[0] - h.pos[0], T[1] - h.pos[1]), a = 1 - Math.exp(-dt / (0.045 + 0.09 * Math.exp(-((d / 22) ** 2))));     // 작은 떨림은 더 눌러 줌
-          h.pos[0] += (T[0] - h.pos[0]) * a; h.pos[1] += (T[1] - h.pos[1]) * a; h.size += (q.size - h.size) * (1 - Math.exp(-dt / 0.3));
-          easePose(h.pose, q.pose, dt);
+          const T = [HAND.cx - HAND.kx * q.out, HAND.cy + HAND.ky * (q.down < 1.5 ? q.down : 1.5 + (q.down - 1.5) * 0.66)]; T[0] = clamp(T[0], 120, 1010); T[1] = clamp(T[1], 690, 1640);
+          let tg = q.pose; if (tg) h.last = tg; else { const b = h.last || h.pose; tg = { R: spinZ(b.R, clamp(q.turn || 0, -1.2, 1.2)), f: b.f, th: b.th }; }   // 가려진 손: 손가락은 그대로, 자리와 각도만 몸을 따라감
+          if (h.u <= 0 || !h.pose) { h.pos = T.slice(); h.pose = { R: tg.R.slice(), f: tg.f.map((v) => v.slice()), th: tg.th.map((v) => v.slice()) }; h.size = q.size || 1; h.fore = null; }
+          const d = Math.hypot(T[0] - h.pos[0], T[1] - h.pos[1]), a = 1 - Math.exp(-dt / ((q.held ? 0.09 : 0.045) + 0.09 * Math.exp(-((d / 22) ** 2))));     // 작은 떨림은 더 눌러 줌
+          h.pos[0] += (T[0] - h.pos[0]) * a; h.pos[1] += (T[1] - h.pos[1]) * a; if (q.size) h.size += (q.size - h.size) * (1 - Math.exp(-dt / 0.3));
+          if (q.fore) { const v = [q.fore[0], q.fore[1], q.foreK, q.foreC]; if (!h.fore) h.fore = v; else { const k = 1 - Math.exp(-dt / 0.11); for (let i = 0; i < 4; i++) h.fore[i] += (v[i] - h.fore[i]) * k; } } else if (h.fore) h.fore[3] *= Math.exp(-dt / 0.3);
+          easePose(h.pose, tg, dt);
         } else h.gone += dt;
         const up = h.pose && h.gone < 0.35 && !showPad;
         h.u = clamp(h.u + (up ? dt / 0.42 : -dt / (showPad ? 0.3 : 0.5)), 0, 1); kk = Math.max(kk, h.u);
       }
-      p.hands = this.hd; p.handK = (p.handK || 0) + clamp((kk > 0 && (this.handIn || kk > 0.5) ? 1 : 0) - (p.handK || 0), -dt / 0.7, dt / 0.5);
+      p.hands = this.hd; p.handFront = this.handFront || 'R'; p.handK = (p.handK || 0) + clamp((kk > 0 && (this.handIn || kk > 0.5) ? 1 : 0) - (p.handK || 0), -dt / 0.7, dt / 0.5);
       if (kk > 0 && showPad) p.pad = 0;                         // 손을 다 내린 다음에 패드를 듦
     }
     { const u = (t / 3.9) % 1; p.breath = u < 0.42 ? -Math.cos(Math.PI * u / 0.42) : Math.cos(Math.PI * (u - 0.42) / 0.58); }   // 들이쉬기는 빠르게, 내쉬기는 천천히
@@ -1354,44 +1382,9 @@ async function getLandmarker() {
   try { return await lmLoading; } finally { lmLoading = null; }
 }
 
-// 손 찾기: 손마다 점 21개 → 손바닥 방향 + 손가락 다섯 개를 마디별로
-let handLm = null, handLoading = null, handErr = '', handOn = true, handMs = 0, handSkip = 0, handSeen = null, handSeenT = 0, handPts = null;
-async function getHandLandmarker() {
-  if (handLm || handLoading) return handLoading;
-  handLoading = (async () => {
-    const { HandLandmarker, FilesetResolver } = await import('./mp/vision_bundle.mjs');
-    const fileset = await FilesetResolver.forVisionTasks(new URL('./mp/wasm', location.href).href.replace(/\/$/, ''));
-    let err = null;
-    for (const url of HAND_URLS) {
-      let buf; try { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); buf = new Uint8Array(await r.arrayBuffer()); } catch (e) { err = e; continue; }
-      for (const delegate of ['GPU', 'CPU']) {
-        try { handLm = await HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetBuffer: buf, delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.55, minTrackingConfidence: 0.5 }); return; } catch (e) { err = e; }
-      }
-    }
-    throw err || new Error('모델 없음');
-  })().catch((e) => { handErr = e.message; flash('손 인식 불러오기 실패: ' + e.message, 5000); }).finally(() => { handLoading = null; });
-  return handLoading;
-}
+// 손: 두 손과 팔꿈치를 따라감 (handtrack.js)
+const hands = new HandTracker();
 const face = { x: 0.5, y: 0.42, w: 0.26, t: -1e9 };            // 얼굴 자리 (거울 화면, 너비 기준 비율)
-function detectHands(el, W, H, now) {
-  if (!handOn || !handLm) { if (!handOn) { handSeen = null; handPts = null; } return; }
-  if (handSkip-- > 0) return;
-  const t0 = performance.now(); let res; try { res = handLm.detectForVideo(el, now); } catch (e) { return; }
-  handMs += (performance.now() - t0 - handMs) * 0.2;
-  const out = {}, hs = res.handednesses || res.handedness || []; handPts = []; let n = 0;
-  (res.landmarks || []).forEach((L, i) => {
-    const c = hs[i] && hs[i][0], w = res.worldLandmarks[i]; if (!c || !w) return;
-    const s = c.categoryName === 'Right' ? 'R' : 'L', sg = s === 'R' ? 1 : -1;   // 거울 화면: 내 오른손 = 화면 오른쪽
-    if (out[s] && out[s].score > c.score) return;
-    const pts = w.map((q) => [-q.x * sg, -q.y, -q.z]);           // 새끼 쪽이 +x 가 되게
-    const wx = 1 - L[0].x, wy = L[0].y * H / W, len = Math.hypot((L[9].x - L[0].x), (L[9].y - L[0].y) * H / W);
-    const w9 = Math.hypot(pts[9][0] - pts[0][0], pts[9][1] - pts[0][1]) || 1e-3;
-    out[s] = { score: c.score, pose: poseFrom(pts), out: (wx - face.x) / face.w * sg, down: (wy - face.y) / face.w, size: clamp(1 + 0.35 * (len / w9 * 0.145 / face.w - 1), 0.92, 1.14) };
-    handPts.push(L.map((q) => [(1 - q.x) * W, q.y * H])); n++;
-  });
-  handSkip = n ? (handMs > 14 ? 1 : 0) : 2;                    // 손이 없을 땐 가끔만 찾아서 가볍게
-  if (n) { handSeen = out; handSeenT = now; } else handSeen = null;
-}
 
 // 입력: camera / sample / file / demo / none
 const src = { kind: 'none', el: null, simCanvas: document.createElement('canvas'), lastVideoTime: -1, stream: null };
@@ -1403,7 +1396,7 @@ let lastPts = null;
 function stopSource() {
   if (src.stream) { src.stream.getTracks().forEach((t) => t.stop()); src.stream = null; }
   video.pause(); video.removeAttribute('src'); video.srcObject = null;
-  src.kind = 'none'; src.el = null; latest = null; handSeen = null; handPts = null;
+  src.kind = 'none'; src.el = null; latest = null; hands.clear();
   for (const id of ['bCam', 'bSample', 'bFile', 'bDemo']) $(id).classList.remove('on');
 }
 
@@ -1427,7 +1420,7 @@ async function startCamera() {
   src.kind = 'camera'; src.el = video; src.lastVideoTime = -1;
   $('bCam').classList.add('on');
   motion.recalibrate();
-  getLandmarker().then(() => handOn && getHandLandmarker()).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+  getLandmarker().then(() => hands.on && hands.load(flash)).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
 }
 
 async function startImage(url, cors, label) {
@@ -1437,7 +1430,7 @@ async function startImage(url, cors, label) {
   catch (e) { setStatus('사진을 못 불러왔어요 — "사진·영상 넣기"로 내 사진을 넣어 보세요'); return; }
   src.kind = 'image'; src.el = src.simCanvas; src.t0 = performance.now();
   motion.recalibrate();
-  getLandmarker().then(() => handOn && getHandLandmarker()).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+  getLandmarker().then(() => hands.on && hands.load(flash)).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
 }
 async function startVideoFile(url) {
   stopSource();
@@ -1445,7 +1438,7 @@ async function startVideoFile(url) {
   try { await video.play(); } catch (e) {}
   src.kind = 'video'; src.el = video; src.lastVideoTime = -1;
   motion.recalibrate();
-  getLandmarker().then(() => handOn && getHandLandmarker()).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
+  getLandmarker().then(() => hands.on && hands.load(flash)).catch((e) => setStatus('얼굴 추적 불러오기 실패: ' + e.message));
 }
 
 function drawSim(now) {
@@ -1494,12 +1487,12 @@ function detect(now) {
     lastPts = null;
     if (!noFaceSince) noFaceSince = now;
   }
-  detectHands(src.el, W, H, now);
+  hands.update(src.el, W, H, now, face);
 }
 
 // ------------------------------------------------------------ 데모 (가짜 추적값)
 function demoRaw(t) {
-  t = t % 36;
+  t = t % 40;
   const r = { yaw: 0, pitch: 0.45, roll: 0, cx: 0.04 * Math.sin(t * 0.7), cy: 0, blinkL: 0, blinkR: 0, gx: 0, gy: 0.05,
     jaw: 0, mg: 0, brow: 0.1, smile: 0, funnel: 0, pucker: 0, stretch: 0, wide: 0 };
   const bump = (a, b) => (t > a && t < b ? Math.sin((t - a) / (b - a) * Math.PI) : 0);
@@ -1519,13 +1512,17 @@ function demoRaw(t) {
 
 // 데모용 손: 하나~다섯 세기 → 손 흔들기 → 브이 → 주먹·오케이
 function demoHands(t) {
-  t = t % 36 - 21; if (t < 0.3 || t > 14.4) return null;
+  t = t % 40 - 21; if (t < 0.3 || t > 18.4) return null;
   const H = (n, out, down, yaw = 0, pitch = 0, roll = 0) => ({ pose: makePose(n, orient(yaw, pitch, roll)), out, down, size: 1 });
   if (t < 5) return { R: H(['one', 'two', 'three', 'four', 'open'][Math.min(4, Math.floor((t - 0.3) / 0.9))], 1.75, 1.35, 0.1, 0, -0.06) };
   if (t < 8) return { R: H('open', 1.75 + 0.12 * Math.sin(t * 9), 1.3, 0.1, 0, -0.38 * Math.sin(t * 9)) };
   if (t < 10.4) return { L: H('two', 1.7, 1.1, 0.12, 0, -0.1), R: H('two', 1.7, 1.1, 0.12, 0, -0.1) };
   const c = Math.floor((t - 10.4) * 1.5) % 2;
   if (t < 12.6) return { L: H(c ? 'fist' : 'open', 1.6, 1.5, 0.3, 0, 0), R: H(c ? 'open' : 'fist', 1.6, 1.5, 0.3, 0, 0) };
+  if (t > 14.4) {                                              // 두 손 겹치기
+    const k = 0.5 - 0.5 * Math.cos((t - 14.4) * 1.6);
+    return { L: H('open', 1.15 - 0.55 * k, 2.0, Math.PI, 0, 0.55 + 0.6 * k), R: H('relax', 1.15 - 0.45 * k, 1.85, Math.PI, 0, 0.5 + 0.7 * k) };
+  }
   return { L: H('ok', 1.75, 1.35, 0.35, 0, -0.1), R: H('open', 1.9, 1.6, Math.PI * clamp((t - 12.8) / 1.0, 0, 1), 0, 0) };
 }
 
@@ -1572,7 +1569,7 @@ $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').clas
 $('bMouth').onclick = () => { MOUTH_PROC = !MOUTH_PROC; $('bMouth').classList.toggle('on', MOUTH_PROC); flash(MOUTH_PROC ? '입: 자유 모양' : '입: 그림 6장'); };
 $('bFull').onclick = () => { fullBody = !fullBody; $('bFull').classList.toggle('on', fullBody); flash(fullBody ? '전신 보기' : '상반신 보기'); };
 $('bPad').onclick = () => { showPad = !showPad; $('bPad').classList.toggle('on', showPad); flash('게임패드 ' + (showPad ? '켬' : '끔')); };
-$('bHand').onclick = () => { handOn = !handOn; $('bHand').classList.toggle('on', handOn); flash('손 인식 ' + (handOn ? '켬' : '끔')); if (handOn && src.el) getHandLandmarker(); };
+$('bHand').onclick = () => { hands.on = !hands.on; $('bHand').classList.toggle('on', hands.on); flash('손 인식 ' + (hands.on ? '켬' : '끔')); if (hands.on && src.el) hands.load(flash); };
 $('bMirror').onclick = () => { mirror = !mirror; $('bMirror').classList.toggle('on', !mirror); flash('좌우 반전 ' + (mirror ? '끔' : '켬')); };
 $('bBg').onclick = () => {
   bgIdx = (bgIdx + 1) % BGS.length; $('bBg').textContent = '배경: ' + BGS[bgIdx][0];
@@ -1705,18 +1702,18 @@ function drawPreview() {
     ctx.fillStyle = '#7CFF9A';
     for (let i = 0; i < lastPts.length; i += 3) ctx.fillRect(ox + lastPts[i][0] * sc - 1, oy + lastPts[i][1] * sc - 1, 2, 2);
   }
-  if (handPts) { ctx.fillStyle = '#FFD84A'; for (const h of handPts) for (const q of h) ctx.fillRect(ox + q[0] * sc - 2, oy + q[1] * sc - 2, 4, 4); }
+  if (hands.pts) { ctx.fillStyle = '#FFD84A'; for (const h of hands.pts) for (const q of h) ctx.fillRect(ox + q[0] * sc - 2, oy + q[1] * sc - 2, 4, 4); }
 }
 
 function statusText(now) {
   if (now < flashUntil) return flashMsg;
   if (lmLoading) return statusMsg;
   if (src.kind === 'none') return '대기 중 — 📷 카메라 켜기, 🧪 샘플 얼굴 시험, ▶ 자동 데모 중 하나를 눌러 보세요';
-  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 웃기 → 윙크·깜빡 → 위 보기 → 깜짝 → 손가락 세기·흔들기·브이)';
+  if (src.kind === 'demo') return '자동 데모 (고개·몸 돌리기 → 끄덕·갸웃 → 아·이·우·오 → 웃기 → 윙크·깜빡 → 위 보기 → 깜짝 → 손가락 세기·흔들기·브이·두 손 겹치기)';
   if (!landmarker) return statusMsg;
   const who = { camera: '카메라', image: '사진(시뮬)', video: '영상' }[src.kind];
   if (latest && now - latestT < 600) return `✅ 추적 중 — ${who} · ${trackFps.toFixed(0)}fps · ${delegateUsed === 'GPU' ? 'GPU' : 'CPU'}`
-    + (motion.neutral ? '' : ' · 정면 맞추는 중…') + (!handOn ? '' : handLoading ? ' · 손 인식 불러오는 중…' : handErr ? ' · 손 인식 안 됨' : handSeen ? ` · 손 ${Object.keys(handSeen).length}개` : '');
+    + (motion.neutral ? '' : ' · 정면 맞추는 중…') + (!hands.on ? '' : hands.loading ? ' · 손 인식 불러오는 중…' : hands.err ? ' · 손 인식 안 됨' : hands.seen ? ' · ' + ['L', 'R'].filter((k) => hands.seen[k]).map((k) => (k === 'L' ? '왼손' : '오른손') + (hands.seen[k].held ? '(가려짐)' : '')).join('·') : '');
   if (src.kind === 'camera' && video.readyState < 2) return '카메라 화면 기다리는 중…';
   return `얼굴이 안 보여요 (${who}) — 밝은 곳에서 정면으로`;
 }
@@ -1727,11 +1724,11 @@ function frame(now) {
   const dt = Math.min((now - tPrev) / 1000, 0.1); tPrev = now;
   const t = (now - t0) / 1000;
   let raw = null, have = false;
-  if (src.kind === 'demo') { raw = demoRaw((now - src.t0) / 1000); have = true; motion.handIn = handOn ? demoHands((now - src.t0) / 1000) : null; }
+  if (src.kind === 'demo') { raw = demoRaw((now - src.t0) / 1000); have = true; motion.handIn = hands.on ? demoHands((now - src.t0) / 1000) : null; }
   else {
     detect(now);
     if (latest && now - latestT < 600) { raw = latest; have = true; }
-    motion.handIn = handSeen && now - handSeenT < 300 ? handSeen : null;
+    motion.handIn = hands.seen && now - hands.seenT < 300 ? hands.seen : null; motion.handFront = hands.front;
   }
   faceCal.step(src.kind === 'demo' ? null : raw, have, dt);
   micUpdate();
@@ -1745,7 +1742,7 @@ function frame(now) {
 }
 
 // 시험용: 주소 뒤에 ?test=sample / ?test=demo 를 붙이면 바로 시작
-window.__vt = { motion, face, get hands() { return handSeen; }, get handMs() { return handMs; }, get handLm() { return handLm; }, get latest() { return latest; }, get status() { return statusEl.textContent; }, render, R };
+window.__vt = { motion, face, hands, get latest() { return latest; }, get status() { return statusEl.textContent; }, render, R };
 
 (async () => {
   try {
