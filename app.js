@@ -12,7 +12,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=1231b';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=1231c';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -92,6 +92,7 @@ const PAIR_HEAD = [
   [[902, 806], [852, 1116], [1013, 1116]], [[718, 778], [593, 1075], [733, 1075]], [[940, 778], [928, 1075], [1063, 1075]],
 ];
 const FLICKS = [['h_flickL', 690, 292, 4, 3], ['h_flickR', 1050, 405, -32, 2]];   // 붙는 자리(정면 그림), 미세 조정
+const YAW_MAX = 0.64;                    // 고개를 좌우로 돌리는 한계 (1 = 그림이 다 돌아간 30도)
 const HAIR_FRONT = ['h_crown', 'h_sideL', 'h_sideR', 'h_bangL', 'h_bangR', 'h_bangC'];
 const HAIR_KEY = { h_crown: 'crown', h_sideL: 'sideL', h_sideR: 'sideR', h_bangL: 'bangL', h_bangR: 'bangR', h_bangC: 'bangC' };
 const MODEL_URLS = ['./face_landmarker.task',
@@ -943,6 +944,7 @@ class Motion {
     const w = this.trackW, tgt = {};
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
     if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
+    tgt.yaw = YAW_MAX * Math.tanh(tgt.yaw / YAW_MAX);           // 끝에서 딱 막히지 않고 서서히 멈춤
     tgt.puff = this.puffLock ? 1 : 0;
     if (this.puffLock) { tgt.mouth = 0; tgt.m_round = 0; tgt.m_wide = 0; tgt.m_smile = 0; tgt.m_frown = 0; tgt.m_up = 0; tgt.m_press = 0; }
     // 마이크: 카메라 입과 목소리 입 중 큰 쪽
@@ -973,8 +975,8 @@ class Motion {
       p.hl_y = clamp((this.hl[1] - hy) * 0.6, -3, 3) + 0.25 * Math.sin(t * 2.1 + 1); }
     // 상체: 고개보다 한 박자 늦게 따라오고, 멈출 때 살짝 지나쳤다 돌아옴
     if (!this.bs) this.bs = { body_x: [0, 0], body_roll: [0, 0], body_yaw: [0, 0], body_pitch: [0, 0], hip_x: [0, 0] };
-    const bt = { body_x: [p.head_x * 0.85 + p.yaw * 5, 95, 13], body_roll: [p.head_roll * 0.30 + p.yaw * 0.022 + p.head_x * 0.0016, 62, 9.5],
-      body_yaw: [clamp(p.yaw * 0.62 + p.head_x * 0.004, -0.9, 0.9), 52, 8.8], body_pitch: [p.pitch * 0.55, 60, 10], hip_x: [-p.head_roll * 26 - p.yaw * 5 - p.head_x * 0.18, 34, 8] };
+    const bt = { body_x: [p.head_x * 0.85 + p.yaw * 8, 95, 13], body_roll: [p.head_roll * 0.30 + p.yaw * 0.022 + p.head_x * 0.0016, 62, 9.5],
+      body_yaw: [clamp(p.yaw * 0.95 + p.head_x * 0.004, -0.9, 0.9), 52, 8.8], body_pitch: [p.pitch * 0.55, 60, 10], hip_x: [-p.head_roll * 26 - p.yaw * 5 - p.head_x * 0.18, 34, 8] };
     for (const k in bt) {
       const b = this.bs[k], [g, kk, cc] = bt[k];
       for (let i = 0; i < 3; i++) { const h = dt / 3; b[1] += (kk * (g - b[0]) - cc * b[1]) * h; b[0] += b[1] * h; }
