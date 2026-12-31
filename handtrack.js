@@ -1,5 +1,5 @@
 // 두 손 추적: 몸(팔꿈치·손목)을 같이 봐서 왼손·오른손을 정하고, 손이 겹쳐서 안 보이면 손목 자리를 따라 잘라서 다시 찾음
-import { poseFrom } from './hand.js?v=1231i';
+import { poseFrom } from './hand.js?v=1231j';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const hyp = Math.hypot, dist = (a, b) => hyp(a[0] - b[0], a[1] - b[1]);
 const HAND = ['./hand_landmarker.task', 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'];
