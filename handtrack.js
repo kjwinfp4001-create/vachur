@@ -1,5 +1,5 @@
 // 두 손 추적: 몸(팔꿈치·손목)을 같이 봐서 왼손·오른손을 정하고, 손이 겹쳐서 안 보이면 손목 자리를 따라 잘라서 다시 찾음
-import { poseFrom } from './hand.js?v=1231f';
+import { poseFrom } from './hand.js?v=1231g';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const hyp = Math.hypot, dist = (a, b) => hyp(a[0] - b[0], a[1] - b[1]);
 const HAND = ['./hand_landmarker.task', 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'];
@@ -75,6 +75,8 @@ export class HandTracker {
     this.prev = { L: null, R: null }; this.back = { L: null, R: null }; this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = Z; this.cx = this.cv.getContext('2d', { willReadFrequently: false });
     this.skip = 0; this.n = 0; this.acc = { L: null, R: null }; this.cand = { L: null, R: null }; this.front = 'R'; this.stat = { full: 0, crop: 0, hold: 0 };
   }
+  // 파일만 먼저 한꺼번에 받아 두기
+  fetch() { if (!this.files) { this.files = [get(HAND), get(POSE), get(['./roi_detector.tflite'])]; for (const p of this.files) p.catch(() => {}); } return this.files; }
   load(note) {
     if (this.full || this.loading) return this.loading;
     this.loading = (async () => {
@@ -87,27 +89,28 @@ export class HandTracker {
         }
         throw err;
       };
-      const hb = await get(HAND);
+      const [fh, fp, fr] = this.fetch(), hb = await fh;
       this.full = await make(HandLandmarker, hb, { runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.45, minHandPresenceConfidence: 0.45, minTrackingConfidence: 0.45 });
       // 여기부터는 없어도 돌아감 (있으면 왼손·오른손 구분과 겹친 손이 좋아짐)
-      try { this.pose = await make(PoseLandmarker, await get(POSE), { runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 }); } catch (e) { this.err2 = '몸: ' + e.message; }
+      try { this.pose = await make(PoseLandmarker, await fp, { runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 }); } catch (e) { this.err2 = '몸: ' + e.message; }
       try {
-        const z = unzip(hb), det = await get(['./roi_detector.tflite']);
+        const z = unzip(hb), det = await fr;
         this.crop = await make(HandLandmarker, zip([['hand_detector.tflite', det], ['hand_landmarks_detector.tflite', z['hand_landmarks_detector.tflite']]]), { runningMode: 'IMAGE', numHands: 1, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5 }, true);
       } catch (e) { this.err2 = (this.err2 || '') + ' 겹친 손: ' + e.message; }
-    })().catch((e) => { this.err = e.message; note('손 인식 불러오기 실패: ' + e.message, 5000); }).finally(() => { this.loading = null; });
+    this.files = null; })().catch((e) => { this.files = null; this.err = e.message; note('손 인식 불러오기 실패: ' + e.message, 5000); }).finally(() => { this.loading = null; });
     return this.loading;
   }
   clear() { this.seen = null; this.pts = null; this.body = null; this.prev = { L: null, R: null }; this.back = { L: null, R: null }; this.acc = { L: null, R: null }; this.cand = { L: null, R: null }; this.two = 0; this.one = null; this.oneOn = null; }
 
   // el: 카메라 그림, face: 얼굴 자리 (거울 화면, 너비 기준 비율)
   update(el, W, H, now, face) {
-    if (!this.on || !this.full) { if (!this.on) this.clear(); return; }
-    if (this.skip-- > 0) return;
+    if (!this.on || !this.full) { if (!this.on) this.clear(); return false; }
+    if (this.skip-- > 0) return false;
     const t0 = performance.now(); this.n++; this.H = H;
     try { this.step(el, W, H, now, face); } catch (e) { this.err2 = e.message; }
     this.ms += (performance.now() - t0 - this.ms) * 0.15;
-    this.skip = this.active ? (this.ms > 34 ? 2 : this.ms > 17 ? 1 : 0) : 2;                 // 느린 기기에서는 띄엄띄엄
+    this.skip = this.active ? (this.ms > 40 ? 1 : 0) : 2;                 // 느린 기기에서는 띄엄띄엄
+    return true;
   }
   read(res, i, map, ip) {
     const c = ((res.handednesses || res.handedness || [])[i] || [])[0], w = res.worldLandmarks[i]; if (!c || !w) return null;

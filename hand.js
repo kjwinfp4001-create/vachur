@@ -129,8 +129,8 @@ void main(){
   gl_FragColor=vec4(c,1.0); }`;
 
 let G = null;
-export async function loadHand(gl, av) {
-  const buf = await (await fetch('assets/hand.bin' + av)).arrayBuffer(), dv = new DataView(buf), nv = dv.getUint32(0, true), nf = dv.getUint32(4, true);
+export async function loadHand(gl, data) {
+  const buf = await data, dv = new DataView(buf), nv = dv.getUint32(0, true), nf = dv.getUint32(4, true);
   const mk = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
   const v3 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
   if (!v3) gl.getExtension('OES_standard_derivatives');
