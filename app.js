@@ -1,7 +1,7 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102d';
-import { faceBox, HandTracker } from './handtrack.js?v=0102d';
-import { packFace, makePuff, puffScore } from './puff.js?v=0102d';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102f';
+import { faceBox, HandTracker } from './handtrack.js?v=0102f';
+import { packFace, makePuff, puffScore } from './puff.js?v=0102f';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -15,7 +15,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=0102d';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=0102f';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -1311,7 +1311,7 @@ class Motion {
     { // 팔: 어깨 → 팔꿈치 → 손목 순서로 늦게 따라오는 추
       const S = p.body_x + p.body_yaw * 26 - p.body_roll * 520;                 // 어깨가 옆으로 간 거리
       if (!this.as) this.as = [[S, 0], [S, 0], [S, 0], [S, 0]];
-      const sp = [[46, 5.2], [30, 4.0], [26, 3.2], [40, 4.6]];
+      const sp = [[90, 16], [80, 15], [75, 14], [60, 11]];          // 출렁이지 않게: 살짝 늦게 따라왔다가 되튐 거의 없이 멈춤
       let from = S; const lag = [];
       for (let n = 0; n < 4; n++) {
         const a = this.as[n], tg = n === 3 ? S : from;
@@ -1320,11 +1320,11 @@ class Motion {
       }
       const ro = p.body_roll, by = p.body_yaw, br = p.breath, q = (k, f, h) => Math.sin(t * f + h) * k;
       const mk = (g) => [                                          // g: 왼팔 +1, 오른팔 -1 (안쪽으로 접는 각도가 +)
-        clamp(ARM2.restS + g * (lag[0] * 0.0042 + ro * 0.62 + by * 0.02) - 0.010 * br + q(0.004, 0.7, g), -0.02, 0.24),
-        clamp(ARM2.restE + g * (lag[1] * 0.0055 + ro * 0.25) - 0.014 * br + q(0.010, 0.83, 2 + g), 0.0, 0.5),
-        clamp(ARM2.restW + g * lag[2] * 0.0085 + q(0.02, 0.95, 4 + g), -0.35, 0.4)];
+        clamp(ARM2.restS + g * (lag[0] * 0.0024 + ro * 0.62 + by * 0.02) - 0.004 * br + q(0.002, 0.7, g), 0, 0.15),
+        clamp(ARM2.restE + g * (lag[1] * 0.0030 + ro * 0.20) - 0.005 * br + q(0.004, 0.83, 2 + g), 0.08, 0.34),
+        clamp(ARM2.restW + g * lag[2] * 0.0045 + q(0.008, 0.95, 4 + g), -0.12, 0.2)];
       p.arm = { L: mk(1), R: mk(-1) };
-      p.cloth = clamp(lag[3] * 0.55, -13, 13);
+      p.cloth = clamp(lag[3] * 0.4, -8, 8);
       if (!this.fl) this.fl = [0, 0];
       const fx = p.body_x + p.body_yaw * 20 - ro * 560;
       for (let i = 0; i < 3; i++) { const h = dt / 3; this.fl[1] += (70 * (fx - this.fl[0]) - 7 * this.fl[1]) * h; this.fl[0] += this.fl[1] * h; }
@@ -1568,7 +1568,7 @@ function startWorker() {
   return new Promise((done) => {
     let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
     const tm = setTimeout(() => quit('시간 초과'), 45000);
-    try { w = new Worker(new URL('./tracker.js?v=0102d', import.meta.url)); } catch (e) { quit(e.message); return; }
+    try { w = new Worker(new URL('./tracker.js?v=0102f', import.meta.url)); } catch (e) { quit(e.message); return; }
     w.busy = false; w.oops = 0;
     w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
     w.onmessage = ({ data: d }) => {
