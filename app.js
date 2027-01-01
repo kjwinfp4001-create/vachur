@@ -1,6 +1,6 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=1231j';
-import { faceBox, HandTracker } from './handtrack.js?v=1231j';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102a';
+import { faceBox, HandTracker } from './handtrack.js?v=0102a';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -14,7 +14,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=1231j';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=0102a';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -349,25 +349,37 @@ function mouthWeights(mo, rnd, wide) {
 // 입을 그림 대신 코드로 그려서 벌림·너비·오므림·입꼬리(좌우 따로)·윗입술/아랫입술·치우침이 이어지게
 let MOUTH_PROC = true;
 function drawMouthProc(ctx, p, ox, oy) {
-  const o = clamp(p.mouth, 0, 1), rnd = clamp(p.m_round || 0, 0, 1), wd = clamp(p.m_wide || 0, 0, 1);
-  const sm = clamp(p.m_smile || 0, 0, 1), fr = clamp(p.m_frown || 0, 0, 1), sa = clamp(p.m_sa || 0, -1, 1);
-  const up = clamp(p.m_up || 0, 0, 1), pr = clamp(p.m_press || 0, 0, 1), mx = clamp(p.m_x || 0, -1, 1);
-  const cx = 512 + 7 * mx - ox, yc = 669.5 - oy; const SC = 0.6;
-  const hw = SC * Math.max(14, ((30 - 11 * rnd) + 12 * o * (1 - rnd) + 20 * wd * (1 - rnd) + 5 * sm * (1 - rnd)) * (1 - 0.1 * pr));
+  const joy = p.joy || 0, pout = p.pout || 0, sad = p.sad || 0;       // 표정
+  const o = clamp(p.mouth, 0, 1) * (1 - 0.35 * pout), rnd = clamp(p.m_round || 0, 0, 1) * (1 - 0.5 * pout), wd = clamp(p.m_wide || 0, 0, 1) * (1 - pout);
+  const sm = Math.max(clamp(p.m_smile || 0, 0, 1) * (1 - Math.max(pout, sad)), joy), fr = Math.max(clamp(p.m_frown || 0, 0, 1) * (1 - joy) * (1 - pout), sad * 0.9), sa = clamp(p.m_sa || 0, -1, 1);
+  const up = clamp(p.m_up || 0, 0, 1), pr = clamp(p.m_press || 0, 0, 1), mx = clamp(p.m_x || 0, -1, 1), po = pout * Math.min(1, o * 3);
+  const cx = 512 + 7 * mx - ox, yc = 669.5 + 1.5 * joy - 1.5 * pout - oy; const SC = 0.6;
+  const hw = SC * Math.max(14, ((30 - 11 * rnd) + 12 * o * (1 - rnd) + 20 * wd * (1 - rnd) + 5 * sm * (1 - rnd) + 11 * joy * (1 - 0.5 * rnd) - 9 * pout + 6 * po - sad) * (1 - 0.1 * pr));
   const H = pr > 0.5 ? 1.2 : SC * o * 56 * (1 + 0.1 * rnd) + 1.6;       // 턱이 벌어진 정도
   const uf = 0.28 + 0.12 * rnd;                                      // 윗입술이 차지하는 비율
   const hu = H * uf + 5 * up * (1 - pr), hl = H * (1 - uf);
   const Ht = hu + hl;
   const sL = clamp(sm - sa * 0.5, 0, 1), sR = clamp(sm + sa * 0.5, 0, 1);
-  const liftOf = (s) => (-10 * s - 3 * wd) * (1 - 0.4 * o) + 9 * fr * (1 - 0.3 * o);   // 음수 = 입꼬리 올라감
+  const liftOf = (s) => (-10 * s * (1 - 0.25 * joy) - 3 * wd * (1 - joy)) * (1 - (0.4 + 0.25 * joy) * o) + (9 + 3 * sad) * fr * (1 - 0.3 * o) + 2 * pout + 3.5 * po;   // 음수 = 입꼬리 올라감
   const Lx = cx - hw, Rx = cx + hw, Ty = yc - hu, By = yc + hl, k = 0.5523;
   const shut = 1 - 0.3 * (1 - sstep(2.4, 8, Ht)), cL = yc + liftOf(sL) * shut, cR = yc + liftOf(sR) * shut;
+  // 열린 입 조절점 13개: 보통 / 기쁨(윗선은 완만하게 처진 선, 아래는 둥근 D) / 삐짐(작은 ㅅ자)
+  const C = [Lx, cL, Lx, cL + (Ty - cL) * k, cx - hw * k, Ty, cx, Ty, cx + hw * k, Ty, Rx, cR + (Ty - cR) * k, Rx, cR,
+    Rx, cR + (By - cR) * k, cx + hw * k, By, cx, By, cx - hw * k, By, Lx, cL + (By - cL) * k, Lx, cL];
+  const mixC = (T, w) => { for (let i = 0; i < 26; i++) C[i] += (T[i] - C[i]) * w; };
+  if (joy > 0) {
+    const J = (cL + cR) / 2 + 3.2 * (1 - 0.3 * o), B = By + 5 * joy * o;
+    mixC([Lx, cL, Lx + hw * 0.34, cL + (J - cL) * 0.72, cx - hw * 0.42, J, cx, J, cx + hw * 0.42, J, Rx - hw * 0.34, cR + (J - cR) * 0.72, Rx, cR,
+      Rx - hw * 0.07, cR + (B - cR) * 0.6, cx + hw * 0.56, B, cx, B, cx - hw * 0.56, B, Lx + hw * 0.07, cL + (B - cL) * 0.6, Lx, cL], joy);
+  }
+  if (pout > 0) {
+    const B = By - 1.2;
+    mixC([Lx, cL, Lx + hw * 0.04, cL + (Ty - cL) * 0.62, cx - hw * 0.66, Ty, cx, Ty, cx + hw * 0.66, Ty, Rx - hw * 0.04, cR + (Ty - cR) * 0.62, Rx, cR,
+      Rx, cR + (By - cR) * 1.1, cx + hw * 0.66, B, cx, B, cx - hw * 0.66, B, Lx, cL + (By - cL) * 1.1, Lx, cL], pout);
+  }
   const path = (dy = 0) => {
-    ctx.beginPath(); ctx.moveTo(Lx, cL + dy);
-    ctx.bezierCurveTo(Lx, cL + (Ty - cL) * k + dy, cx - hw * k, Ty + dy, cx, Ty + dy);
-    ctx.bezierCurveTo(cx + hw * k, Ty + dy, Rx, cR + (Ty - cR) * k + dy, Rx, cR + dy);
-    ctx.bezierCurveTo(Rx, cR + (By - cR) * k + dy, cx + hw * k, By + dy, cx, By + dy);
-    ctx.bezierCurveTo(cx - hw * k, By + dy, Lx, cL + (By - cL) * k + dy, Lx, cL + dy);
+    ctx.beginPath(); ctx.moveTo(C[0], C[1] + dy);
+    for (let i = 2; i < 26; i += 6) ctx.bezierCurveTo(C[i], C[i + 1] + dy, C[i + 2], C[i + 3] + dy, C[i + 4], C[i + 5] + dy);
     ctx.closePath();
   };
   const closedA = 1 - sstep(2.4, 4.6, Ht);                          // 거의 닫힘: 선으로
@@ -375,9 +387,15 @@ function drawMouthProc(ctx, p, ox, oy) {
   if (closedA > 0) {
     ctx.globalAlpha *= closedA;
     ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(196,62,74,0.9)'; ctx.lineWidth = 1.7 + 1.1 * pr;
-    const gap = 3.2 * (1 - pr), cm = yc + 0.9 + ((cL + cR) / 2 - yc) * 0.12;
-    ctx.beginPath(); ctx.moveTo(Lx, cL); ctx.quadraticCurveTo(Lx + (cx - Lx) * 0.46, cm + (cL - cm) * 0.04 + 0.9, cx - gap, cm); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(cx + gap, cm); ctx.quadraticCurveTo(Rx + (cx - Rx) * 0.46, cm + (cR - cm) * 0.04 + 0.9, Rx, cR); ctx.stroke();
+    const ex = Math.max(joy, pout), gap = 3.2 * (1 - pr) * (1 - ex), cm = yc + 0.9 + ((cL + cR) / 2 - yc) * 0.12 - 2.4 * pout + 1.6 * joy, bd = 0.46 - 0.08 * joy, sg_ = 0.9 * (1 - ex);
+    ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(Lx, cL); ctx.quadraticCurveTo(Lx + (cx - Lx) * bd, cm + (cL - cm) * 0.04 + sg_, cx - gap, cm);
+    if (gap > 0.05) ctx.moveTo(cx + gap, cm);
+    ctx.quadraticCurveTo(Rx + (cx - Rx) * bd, cm + (cR - cm) * 0.04 + sg_, Rx, cR); ctx.stroke();
+    if (pout > 0.02) {                                                // 삐짐: 부푼 볼에 눌려 입 양끝에 생긴 작은 자국
+      ctx.globalAlpha *= Math.min(1, pout * 1.5); ctx.lineWidth = 1.5; ctx.beginPath();
+      for (const [g, x, y] of [[-1, Lx, cL], [1, Rx, cR]]) { const X = x + g * 0.6, Y = y - 0.3; ctx.moveTo(X + g * 1.1 * pout, Y - 3.1 * pout); ctx.quadraticCurveTo(X - g * 1.3 * pout, Y, X + g * 1.5 * pout, Y + 3.1 * pout); }
+      ctx.stroke();
+    }
     ctx.restore(); ctx.save(); ctx.globalAlpha *= 1;
   }
   const openA = sstep(2.4, 4.6, Ht);
@@ -391,7 +409,14 @@ function drawMouthProc(ctx, p, ox, oy) {
     if (Ht > 7) {
       ctx.save(); path(); ctx.clip();
       const th = Math.min(Ht * 0.22, 13) * (1 - 0.55 * rnd);        // 윗니
-      ctx.fillStyle = '#f0e8ea'; ctx.beginPath(); ctx.ellipse(cx, Ty - 1, hw * 0.96, th + 1, 0, 0, Math.PI * 2); ctx.fill();
+      const ga = ctx.globalAlpha; ctx.fillStyle = '#f0e8ea';
+      if (joy < 1) { ctx.globalAlpha = ga * (1 - joy) * (1 - pout); ctx.beginPath(); ctx.ellipse(cx, Ty - 1, hw * 0.96, th + 1, 0, 0, Math.PI * 2); ctx.fill(); }
+      if (joy > 0) {                                                  // 기쁨: 윗입술 선을 따라가는 이
+        const b = th * 1.05, e = b * 0.45;
+        ctx.globalAlpha = ga * joy * (1 - pout); ctx.beginPath(); ctx.moveTo(C[0], C[1] - 2); ctx.bezierCurveTo(C[2], C[3] - 2, C[4], C[5] - 2, C[6], C[7] - 2); ctx.bezierCurveTo(C[8], C[9] - 2, C[10], C[11] - 2, C[12], C[13] - 2);
+        ctx.lineTo(C[12], C[13] + e); ctx.bezierCurveTo(C[10], C[11] + b * 0.95, C[8], C[9] + b, C[6], C[7] + b); ctx.bezierCurveTo(C[4], C[5] + b, C[2], C[3] + b * 0.95, C[0], C[1] + e); ctx.closePath(); ctx.fill();
+      }
+      ctx.globalAlpha = ga;
       if (wd > 0.5 && Ht > 11) {                                    // 옆으로 크게 벌리면 아랫니도
         ctx.beginPath(); ctx.ellipse(cx, By + 1, hw * 0.86, Math.min(hl * 0.3, 8), 0, 0, Math.PI * 2); ctx.fill();
       }
@@ -411,6 +436,22 @@ function drawMouthProc(ctx, p, ox, oy) {
   ctx.restore();
 }
 
+// 슬픔: 아래 눈꺼풀에 고인 눈물 (살짝 일렁임)
+function drawTears(ctx, k, t, cls) {
+  for (const s of ['L', 'R']) {
+    const e = R.eyes[s], a = k * (1 - sstep(0.5, 0.9, cls[s])); if (a < 0.01) continue;
+    const X = [], Y = [], Q = [], A = 8.5 + 0.8 * Math.sin(t * 2.3);
+    for (let x = 0; x < e.w; x++) { const u = e.exT[x]; if (u > 0.16 && u < 0.97) { const q = (u - 0.16) / 0.81; X.push(x + 0.5); Q.push(q); Y.push([e.bot[x], Math.sin(Math.PI * q ** 0.75) * A]); } }
+    if (X.length < 6) continue;
+    ctx.save(); ctx.translate(e.ox, e.oy); ctx.globalAlpha = a; const n = X.length;
+    ctx.beginPath(); for (let i = 0; i < n; i++) ctx.lineTo(X[i], Y[i][0] - Y[i][1]); for (let i = n - 1; i >= 0; i--) ctx.lineTo(X[i], Y[i][0] + 1.2); ctx.closePath();
+    ctx.fillStyle = 'rgba(190,212,252,0.68)'; ctx.fill();
+    ctx.beginPath(); for (let i = 2; i < n - 2; i++) ctx.lineTo(X[i], Y[i][0] - Y[i][1]); ctx.lineWidth = 1.1; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    for (const [u, r] of [[0.78, 3.4], [0.64, 1.7]]) { let i = 0; for (let j = 1; j < n; j++) if (Math.abs(Q[j] - u) < Math.abs(Q[i] - u)) i = j; ctx.beginPath(); ctx.arc(X[i], Y[i][0] - Y[i][1] * 0.45, r, 0, 7); ctx.fill(); }
+    ctx.restore();
+  }
+}
 function composeFace(p, fs) {
   const c = R.fc, ctx = R.fctx;
   const W = Math.round(FW * fs), H = Math.round(FH * fs);
@@ -433,6 +474,18 @@ function composeFace(p, fs) {
     // 아래를 보면 윗눈꺼풀 살짝 내려옴
     cls[s] = clamp(1 - o * 1.0 + Math.max(0, p.gaze_y) * 0.12, 0, 1);   // 평소 눈꺼풀 살짝 내려옴
   }
+  // 표정 눈꺼풀: 삐짐 = 평평하게 내려옴(안쪽 더), 슬픔 = 바깥쪽이 처짐, 기쁨 = 살짝 더 뜨고 아래 눈꺼풀이 올라옴
+  const joy = p.joy || 0, pout = p.pout || 0, sad = p.sad || 0, exOn = joy + pout + sad > 0, slant = {}, low = {};
+  if (exOn) for (const s of ['L', 'R']) {
+    const e = R.eyes[s], op = 1 - cls[s];
+    if (!e.exT) { e.exT = new Float32Array(e.w); for (let x = 0; x < e.w; x++) e.exT[x] = clamp((s === 'R' ? x - e.xl : e.xr - x) / (e.xr - e.xl), -0.12, 1.12); e.sl = new Float32Array(e.w); e.lw = new Float32Array(e.w); }
+    slant[s] = e.sl; low[s] = e.lw;
+    for (let x = 0; x < e.w; x++) {
+      const t = e.exT[x];
+      e.sl[x] = op * (pout * (5 + 9 * Math.max(1 - t, 0) ** 1.2) + sad * (18 * Math.max(t, 0) ** 1.4 + 1) - joy * 3);
+      e.lw[x] = op * (joy * 9 + pout * 4) * clamp(1 - (2 * t - 1) ** 2, 0, 1);
+    }
+  }
   // 얼굴 바탕(볼·코·주근깨·쌍꺼풀) 먼저, 그 위에 눈
   ctx.drawImage(I.face_static, P.face_static[0] - FX0, P.face_static[1] - FY0, P.face_static[2], P.face_static[3]);
   for (const s of ['L', 'R']) {
@@ -440,14 +493,15 @@ function composeFace(p, fs) {
     const cl = cls[s], up = wids[s] * UP;
     const fade = 1 - sstep(0.8, 1, cl);                     // 다 감으면 흰자 가장자리도 안 보이게
     if (fade < 0.003) continue;
-    const lid = (x) => e.top[x] + cl * e.D[x] + cl * 2.5 - up;
+    const sl = slant[s], lw = low[s], lid = sl ? (x) => e.top[x] + cl * e.D[x] + cl * 2.5 - up + sl[x] : (x) => e.top[x] + cl * e.D[x] + cl * 2.5 - up;
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(e.ox, e.oy);
     let path = new Path2D();
     path.moveTo(0, e.h);
     for (let x = 0; x < e.w; x++) path.lineTo(x + 0.5, lid(x));
-    path.lineTo(e.w, e.h); path.closePath();
+    if (joy + pout > 0) { const ex = 1.5 + 14 * (1 - Math.min(1, (joy + pout) * 3)); for (let x = e.w - 1; x >= 0; x--) { const X = clamp(x, e.xl, e.xr); path.lineTo(x + 0.5, e.bot[X] - lw[x] + ex); } } else path.lineTo(e.w, e.h);
+    path.closePath();
     ctx.clip(path);
     ctx.drawImage(I[`eye${s}_white`], 0, 0, e.w, e.h);
     ctx.restore();
@@ -458,7 +512,7 @@ function composeFace(p, fs) {
     const x0 = Math.max(0, e.xl - 1), x1 = Math.min(e.w - 1, e.xr + 1);
     path.moveTo(x0, lid(x0));
     for (let x = x0; x <= x1; x++) path.lineTo(x + 0.5, lid(x));
-    for (let x = x1; x >= x0; x--) path.lineTo(x + 0.5, e.bot[x] + 0.5);
+    for (let x = x1; x >= x0; x--) path.lineTo(x + 0.5, e.bot[x] + 0.5 - (lw ? lw[x] : 0));
     path.closePath();
     ctx.clip(path);
     const gx = p.gaze_x * 11, gy = p.gaze_y * 9;
@@ -471,12 +525,19 @@ function composeFace(p, fs) {
   if (ab > 0.003) { ctx.globalAlpha = ab; ctx.drawImage(I.smile_blush, P.smile_blush[0] - FX0, P.smile_blush[1] - FY0, P.smile_blush[2], P.smile_blush[3]); ctx.globalAlpha = 1; }
   if (lashA > 0.003) {
     ctx.globalAlpha = lashA;
-    ctx.drawImage(I.lowerlash, P.lowerlash[0] - FX0, P.lowerlash[1] - FY0, P.lowerlash[2], P.lowerlash[3]);
+    ctx.drawImage(I.lowerlash, P.lowerlash[0] - FX0, P.lowerlash[1] - FY0 - (7 * joy + 3 * pout) * (1 - Math.max(cls.L, cls.R)), P.lowerlash[2], P.lowerlash[3]);
+    if (sad > 0) drawTears(ctx, sad, p.time || 0, cls);
     for (const s of ['L', 'R']) {
       const e = R.eyes[s];
       const cl = cls[s], up = wids[s] * UP;
       const im = I[`eye${s}_lash`];
-      if (cl < 0.003 && up < 0.05) ctx.drawImage(im, e.ox, e.oy, e.w, e.h);
+      if (exOn) {                                               // 표정: 4칸씩 기울여 이어 붙임
+        const sl = slant[s], dyAt = (x) => { const X = Math.min(x, e.w - 1); return cl * (e.D[Math.min(X + 1, e.w - 1)] + 4) - up + sl[X]; };
+        for (let x = 0; x < e.w; x += 4) {
+          const w = Math.min(4, e.w - x), d0 = dyAt(x), g = (dyAt(x + w) - d0) / w;
+          ctx.save(); ctx.transform(1, g, 0, 1, e.ox + x, e.oy + d0); ctx.drawImage(im, x * 2, 0, Math.min(w + 0.5, e.w - x) * 2, e.h * 2, 0, 0, Math.min(w + 0.5, e.w - x), e.h); ctx.restore();
+        }
+      } else if (cl < 0.003 && up < 0.05) ctx.drawImage(im, e.ox, e.oy, e.w, e.h);
       else {
         const st = 1;
         for (let x = 0; x < e.w; x += st) {
@@ -500,12 +561,12 @@ function composeFace(p, fs) {
     ctx.restore();
   }
   for (const s of [0, 1]) {                                   // 눈썹: 양쪽 따로 기울기
-    const [x, y, w, h] = P.brows, cx = x - FX0 + w * (s ? 0.74 : 0.26), cy = y - FY0 + h / 2 - (p.brow + 0.35 * es) * 7 + Math.max(0, p.brow_a || 0) * 3;
-    ctx.save(); ctx.translate(cx, cy); ctx.rotate((s ? -1 : 1) * (p.brow_a || 0) * 0.16);
+    const [x, y, w, h] = P.brows, cx = x - FX0 + w * (s ? 0.74 : 0.26), ba = (p.brow_a || 0) * (1 - 0.6 * Math.max(pout, sad)), cy = y - FY0 + h / 2 - (p.brow + 0.35 * es) * 7 + Math.max(0, ba) * 3 - 11 * joy + 10 * pout - 5 * sad;
+    ctx.save(); ctx.translate(cx + (s ? -4 : 4) * pout, cy); ctx.rotate((s ? -1 : 1) * (ba * 0.16 + 0.30 * pout - 0.40 * sad));
     ctx.drawImage(I.brows, s ? I.brows.width / 2 : 0, 0, I.brows.width / 2, I.brows.height, x - FX0 + (s ? w / 2 : 0) - cx, -h / 2, w / 2, h); ctx.restore();
   }
   // 입: 코드로 그린 입(슬라임처럼 이어짐) / 그림 6장 섞기(볼빵빵일 때·전환 버튼)
-  const procA = (MOUTH_PROC && (p.puff || 0) < 0.5) ? 1 : 0;
+  const procA = ((MOUTH_PROC || joy + pout + sad > 0.3) && (p.puff || 0) < 0.5) ? 1 : 0;
   if (procA > 0) { ctx.globalAlpha = procA; drawMouthProc(ctx, p, FX0, FY0); ctx.globalAlpha = 1; }
   if (procA < 1) {
     ctx.globalAlpha = 1 - procA;
@@ -613,7 +674,7 @@ function warpHead(mesh, name, st, extra, turn, key, offs, rollH) {
     o[k + 1] = sa * rx + ca * ry + py + ty;
   }
 }
-function cheekAmt(p) { return (p.puff || 0) + 0.16 * Math.max(clamp(p.m_smile || 0, 0, 1), clamp(p.m_wide || 0, 0, 1) * clamp(p.mouth * 3, 0, 1)); }
+function cheekAmt(p) { return (p.puff || 0) + 0.62 * (p.pout || 0) * (1 - (p.puff || 0)) * (1 - (p.turnW || 0)) + 0.16 * Math.max(clamp(p.m_smile || 0, 0, 1), clamp(p.m_wide || 0, 0, 1) * clamp(p.mouth * 3, 0, 1)); }
 function puffD(qx, qy, puff) {                               // 볼빵빵: 양볼이 바깥으로 부풀음
   if (puff < 0.003) return [0, 0];
   let dx = 0, dy = 0;
@@ -996,7 +1057,7 @@ function handSoft(T) {
   T[0] = Math.min(T[0], 1010); T[1] = Math.min(T[1], 1640);
 }
 function restParams() {
-  return { acc: 0, puff: 0, pad: 0, turnW: 0, turnS: 'L', smile_eye: 0, m_smile: 0, m_frown: 0, m_x: 0, m_sa: 0, m_up: 0, m_press: 0, m_round: 0, m_wide: 0, hl_x: 0, hl_y: 0, body_yaw: 0, body_pitch: 0, hip_x: 0, cloth: 0, fox_lean: 0, arm: null, strands: null, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
+  return { acc: 0, puff: 0, joy: 0, pout: 0, sad: 0, time: 0, pad: 0, turnW: 0, turnS: 'L', smile_eye: 0, m_smile: 0, m_frown: 0, m_x: 0, m_sa: 0, m_up: 0, m_press: 0, m_round: 0, m_wide: 0, hl_x: 0, hl_y: 0, body_yaw: 0, body_pitch: 0, hip_x: 0, cloth: 0, fox_lean: 0, arm: null, strands: null, yaw: 0, pitch: 0, head_roll: 0, head_x: 0, head_y: 0, body_x: 0, body_roll: 0, breath: 0,
     eye_L: 1, eye_R: 1, m_smile: 0, gaze_x: 0, gaze_y: 0, brow: 0, brow_a: 0, mouth: 0,
     hair_dx: 0, hair_dy: 0, rib_dx: 0, rib_dy: 0, bird_hop: 0, bird_sq: 0, bird_rot: 0 };
 }
@@ -1011,6 +1072,7 @@ class Motion {
     this.hair = [0, 0, 0, 0]; this.rib = [0, 0, 0, 0];
     this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
     this.puffLock = false;                                   // 볼빵빵 고정
+    this.face = '';                                          // 고른 표정: '' | 'joy' | 'pout' | 'sad'
     this.eyeV = { eye_L: 0, eye_R: 0 }; this.hl = [0, 0, 0, 0];
     this.voice = null;                                       // [크기, 오, 이] 마이크
     this.sp = null;                                          // 가닥마다 스프링
@@ -1128,6 +1190,14 @@ class Motion {
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
     if (have && w > 0.6) { tgt.eye_L = cam.eye_L; tgt.eye_R = cam.eye_R; }
     tgt.yaw = YAW_MAX * Math.tanh(tgt.yaw / YAW_MAX);           // 끝에서 딱 막히지 않고 서서히 멈춤
+    // 표정: 서서히 바뀌고, 고개·눈은 내 움직임 위에 살짝만 얹음
+    p.time = t;
+    for (const k of ['joy', 'pout', 'sad']) { const g = this.face === k ? 1 : 0, v = p[k] + (g - p[k]) * (1 - Math.exp(-dt / (g ? 0.11 : 0.14))); p[k] = Math.abs(v - g) < 0.002 ? g : v; }
+    if (p.joy + p.pout + p.sad > 0) {
+      const { joy, pout, sad } = p, k = 1 - sstep(0.15, 0.7, Math.abs(tgt.yaw));      // 이미 고개를 돌렸으면 덜 얹음
+      tgt.yaw -= 0.2 * pout * k; tgt.head_roll += (-0.03 * joy - 0.05 * pout + 0.03 * sad) * (0.4 + 0.6 * k); tgt.pitch += -0.05 * joy + 0.05 * pout + 0.16 * sad;
+      tgt.gaze_x = clamp(tgt.gaze_x * (1 - 0.35 * pout) + 0.6 * pout * k, -1, 1); tgt.gaze_y = clamp(tgt.gaze_y - 0.05 * pout + 0.35 * sad, -1, 1);
+    }
     tgt.puff = this.puffLock ? 1 : 0;
     if (this.puffLock) { tgt.mouth = 0; tgt.m_round = 0; tgt.m_wide = 0; tgt.m_smile = 0; tgt.m_frown = 0; tgt.m_up = 0; tgt.m_press = 0; }
     // 마이크: 카메라 입과 목소리 입 중 큰 쪽
@@ -1474,7 +1544,7 @@ function startWorker() {
   return new Promise((done) => {
     let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
     const tm = setTimeout(() => quit('시간 초과'), 45000);
-    try { w = new Worker(new URL('./tracker.js?v=1231j', import.meta.url)); } catch (e) { quit(e.message); return; }
+    try { w = new Worker(new URL('./tracker.js?v=0102a', import.meta.url)); } catch (e) { quit(e.message); return; }
     w.busy = false; w.oops = 0;
     w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
     w.onmessage = ({ data: d }) => {
@@ -1731,6 +1801,11 @@ $('bFace').onclick = () => {
 };
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
 $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').classList.toggle('on', motion.puffLock); flash('볼빵빵 ' + (motion.puffLock ? '켬' : '끔')); };
+for (const [id, k, name] of [['bJoy', 'joy', '기쁨'], ['bPout', 'pout', '삐짐'], ['bSad', 'sad', '슬픔']]) $(id).onclick = () => {
+  motion.face = motion.face === k ? '' : k;
+  for (const [i, q] of [['bJoy', 'joy'], ['bPout', 'pout'], ['bSad', 'sad']]) $(i).classList.toggle('on', motion.face === q);
+  flash(motion.face ? '표정: ' + name : '표정: 평소');
+};
 $('bMouth').onclick = () => { MOUTH_PROC = !MOUTH_PROC; $('bMouth').classList.toggle('on', MOUTH_PROC); flash(MOUTH_PROC ? '입: 자유 모양' : '입: 그림 6장'); };
 $('bFull').onclick = () => { fullBody = !fullBody; $('bFull').classList.toggle('on', fullBody); flash(fullBody ? '전신 보기' : '상반신 보기'); };
 $('bPad').onclick = () => { showPad = !showPad; $('bPad').classList.toggle('on', showPad); flash('게임패드 ' + (showPad ? '켬' : '끔')); };
