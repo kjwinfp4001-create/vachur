@@ -1,7 +1,7 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102c';
-import { faceBox, HandTracker } from './handtrack.js?v=0102c';
-import { packFace, makePuff, puffScore } from './puff.js?v=0102c';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102d';
+import { faceBox, HandTracker } from './handtrack.js?v=0102d';
+import { packFace, makePuff, puffScore } from './puff.js?v=0102d';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -15,7 +15,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=0102c';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=0102d';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -418,13 +418,17 @@ function drawMouthProc(ctx, p, ox, oy) {
         ctx.lineTo(C[12], C[13] + e); ctx.bezierCurveTo(C[10], C[11] + b * 0.95, C[8], C[9] + b, C[6], C[7] + b); ctx.bezierCurveTo(C[4], C[5] + b, C[2], C[3] + b * 0.95, C[0], C[1] + e); ctx.closePath(); ctx.fill();
       }
       ctx.globalAlpha = ga;
-      if (wd > 0.5 && Ht > 11) {                                    // 옆으로 크게 벌리면 아랫니도
-        ctx.beginPath(); ctx.ellipse(cx, By + 1, hw * 0.86, Math.min(hl * 0.3, 8), 0, 0, Math.PI * 2); ctx.fill();
+      const sw = Math.max(joy, sm);                                  // 웃는 정도
+      if (wd > 0.5 && Ht > 11 && sw < 0.95) {                        // 옆으로 크게 벌리면(이) 아랫니도. 웃을 땐 안 보임
+        ctx.globalAlpha = ga * (1 - sw); ctx.fillStyle = '#f0e8ea'; ctx.beginPath(); ctx.ellipse(cx, By + 1, hw * 0.86, Math.min(hl * 0.3, 8), 0, 0, Math.PI * 2); ctx.fill();
       }
-      if (Ht > 14) {                                                // 혀: 아는 낮게, 이는 위로 올라옴, 우·오는 작게
-        const tw = hw * (0.66 - 0.28 * rnd), tcy = By - hl * (0.30 + 0.12 * wd - 0.06 * o), thh = hl * (0.55 + 0.2 * wd - 0.15 * rnd);
-        ctx.fillStyle = '#d98a96'; ctx.beginPath(); ctx.ellipse(cx, tcy + thh * 0.35, tw, thh, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = 'rgba(160,70,85,0.5)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx, tcy - thh * 0.45); ctx.lineTo(cx, tcy + thh * 0.25); ctx.stroke();
+      ctx.globalAlpha = ga;
+      if (Ht > 11) {                                                // 혀: 아는 낮게, 이는 위로 올라옴, 우·오는 작게. 웃을 땐 바닥에 낮게 깔림
+        const wt = wd * (1 - sw), up_ = 1 - sstep(11, 20, Ht), mix = (u, v) => u + (v - u) * sw;
+        const tc = By - hl * (0.30 + 0.12 * wt - 0.06 * o), th_ = hl * (0.55 + 0.2 * wt - 0.15 * rnd), Bs = By + 5 * joy * o, hs = 0.30 * (Bs - Math.min(Ty, C[7]));
+        const tw = hw * mix(0.66 - 0.28 * rnd, 0.50 - 0.16 * rnd), ry = mix(th_, hs * 1.35), cy = mix(tc + th_ * 0.35, Bs + hs * 0.35) + up_ * mix(th_ * 0.9, hs), top = cy - ry;   // 벌어지는 만큼 아래에서 서서히 나타남
+        ctx.fillStyle = '#d98a96'; ctx.beginPath(); ctx.ellipse(cx, cy, tw, ry, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = `rgba(160,70,85,${0.5 - 0.25 * sw})`; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx, top + ry * mix(0.2, 0.3)); ctx.lineTo(cx, top + ry * mix(0.9, 0.7)); ctx.stroke();
       }
       const sh = ctx.createLinearGradient(0, Ty, 0, By);
       sh.addColorStop(0, 'rgba(40,10,25,0.45)'); sh.addColorStop(0.35, 'rgba(40,10,25,0)'); sh.addColorStop(1, 'rgba(40,10,25,0.12)');
@@ -1564,7 +1568,7 @@ function startWorker() {
   return new Promise((done) => {
     let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
     const tm = setTimeout(() => quit('시간 초과'), 45000);
-    try { w = new Worker(new URL('./tracker.js?v=0102c', import.meta.url)); } catch (e) { quit(e.message); return; }
+    try { w = new Worker(new URL('./tracker.js?v=0102d', import.meta.url)); } catch (e) { quit(e.message); return; }
     w.busy = false; w.oops = 0;
     w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
     w.onmessage = ({ data: d }) => {
