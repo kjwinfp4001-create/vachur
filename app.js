@@ -1,6 +1,6 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102a';
-import { faceBox, HandTracker } from './handtrack.js?v=0102a';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102b';
+import { faceBox, HandTracker } from './handtrack.js?v=0102b';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -14,7 +14,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=0102a';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=0102b';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -351,9 +351,9 @@ let MOUTH_PROC = true;
 function drawMouthProc(ctx, p, ox, oy) {
   const joy = p.joy || 0, pout = p.pout || 0, sad = p.sad || 0;       // 표정
   const o = clamp(p.mouth, 0, 1) * (1 - 0.35 * pout), rnd = clamp(p.m_round || 0, 0, 1) * (1 - 0.5 * pout), wd = clamp(p.m_wide || 0, 0, 1) * (1 - pout);
-  const sm = Math.max(clamp(p.m_smile || 0, 0, 1) * (1 - Math.max(pout, sad)), joy), fr = Math.max(clamp(p.m_frown || 0, 0, 1) * (1 - joy) * (1 - pout), sad * 0.9), sa = clamp(p.m_sa || 0, -1, 1);
-  const up = clamp(p.m_up || 0, 0, 1), pr = clamp(p.m_press || 0, 0, 1), mx = clamp(p.m_x || 0, -1, 1), po = pout * Math.min(1, o * 3);
-  const cx = 512 + 7 * mx - ox, yc = 669.5 + 1.5 * joy - 1.5 * pout - oy; const SC = 0.6;
+  const sm = Math.max(clamp(p.m_smile || 0, 0, 1) * (1 - Math.max(pout, sad)), joy), fr = Math.max(clamp(p.m_frown || 0, 0, 1) * (1 - joy) * (1 - pout), sad * 0.9), sa = clamp(p.m_sa || 0, -1, 1) * (1 - 0.8 * joy);
+  const up = clamp(p.m_up || 0, 0, 1), pr = clamp(p.m_press || 0, 0, 1), mx = clamp(p.m_x || 0, -1, 1) * (1 - 0.7 * joy), po = pout * Math.min(1, o * 3);
+  const cx = 512 + 7 * mx - ox, SC = 0.6, yc = 669.5 + 1.5 * joy * (1 - Math.min(1, o * 4)) - 1.5 * pout - joy * (1 - pr) * o * 12 - oy;    // 기쁨: 벌릴수록 윗입술이 들려서 턱 쪽으로 안 처짐
   const hw = SC * Math.max(14, ((30 - 11 * rnd) + 12 * o * (1 - rnd) + 20 * wd * (1 - rnd) + 5 * sm * (1 - rnd) + 11 * joy * (1 - 0.5 * rnd) - 9 * pout + 6 * po - sad) * (1 - 0.1 * pr));
   const H = pr > 0.5 ? 1.2 : SC * o * 56 * (1 + 0.1 * rnd) + 1.6;       // 턱이 벌어진 정도
   const uf = 0.28 + 0.12 * rnd;                                      // 윗입술이 차지하는 비율
@@ -1544,7 +1544,7 @@ function startWorker() {
   return new Promise((done) => {
     let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
     const tm = setTimeout(() => quit('시간 초과'), 45000);
-    try { w = new Worker(new URL('./tracker.js?v=0102a', import.meta.url)); } catch (e) { quit(e.message); return; }
+    try { w = new Worker(new URL('./tracker.js?v=0102b', import.meta.url)); } catch (e) { quit(e.message); return; }
     w.busy = false; w.oops = 0;
     w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
     w.onmessage = ({ data: d }) => {
