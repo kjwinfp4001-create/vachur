@@ -1,6 +1,7 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102b';
-import { faceBox, HandTracker } from './handtrack.js?v=0102b';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102c';
+import { faceBox, HandTracker } from './handtrack.js?v=0102c';
+import { packFace, makePuff, puffScore } from './puff.js?v=0102c';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -14,7 +15,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=0102b';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=0102c';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -1073,6 +1074,7 @@ class Motion {
     this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
     this.puffLock = false;                                   // 볼빵빵 고정
     this.face = '';                                          // 고른 표정: '' | 'joy' | 'pout' | 'sad'
+    this.auto = true; this.af = { joy: 0, jOn: false, jT: 0, pOn: false, pT: 0, pf: 0, raw: null };      // 내 표정 따라 기쁨·볼빵빵
     this.eyeV = { eye_L: 0, eye_R: 0 }; this.hl = [0, 0, 0, 0];
     this.voice = null;                                       // [크기, 오, 이] 마이크
     this.sp = null;                                          // 가닥마다 스프링
@@ -1097,6 +1099,15 @@ class Motion {
     return n;
   }
   recalibrate() { this.neutral = null; this.calib = []; }
+  // 내 표정 → 기쁨·볼빵빵. 잠깐 스치는 표정·말하는 입에는 안 켜지게, 조금 이어질 때만 켜고 끄는 선은 더 낮게
+  autoFace(raw, n, smile, dt) {
+    const a = this.af, hold = (on, up, down, tUp, tDown, key) => { a[key] = (on ? down : up) ? a[key] + dt : 0; return a[key] >= (on ? tDown : tUp) ? (a[key] = 0, !on) : on; };
+    if (raw !== a.raw) { a.raw = raw; a.pf = raw.f3 && faceProf && faceProf.pf ? puffScore(raw.f3, faceProf.pf) - (n.pf || 0) : 0; }
+    const shut = (raw.jaw || 0) < 0.25 && (raw.mg || 0) < 0.05 && Math.abs(raw.yaw - n.yaw) < 0.4;
+    a.pOn = hold(a.pOn, a.pf > 0.55 && shut, a.pf < 0.36 || !shut, 0.18, 0.1, 'pT');
+    a.jOn = hold(a.jOn, smile > 0.5, smile < 0.3, 0.2, 0.15, 'jT');
+    a.joy = a.jOn && !a.pOn ? sstep(0.25, 0.7, smile) : 0;
+  }
   ease(k, target, dt, tau) { this.p[k] += (target - this.p[k]) * (1 - Math.exp(-dt / Math.max(tau, 1e-4))); }
   spring(s, ax, ay, k, c, dt) {
     for (let i = 0; i < 2; i++) {
@@ -1143,6 +1154,7 @@ class Motion {
         if (this.calib.length >= 20) {
           this.neutral = {};
           for (const k of NKEYS) { const a = this.calib.map((c) => c[k]).sort((x, y) => x - y); this.neutral[k] = a[a.length >> 1]; }
+          if (faceProf && faceProf.pf && this.calib.every((c) => c.f3)) { const a = this.calib.map((c) => puffScore(c.f3, faceProf.pf)).sort((x, y) => x - y)[10]; this.neutral.pf = Math.abs(a) < 0.35 ? a : 0; }
         }
       }
       const n = this.neutral || raw;
@@ -1150,6 +1162,7 @@ class Motion {
       const { cL, cR, wink } = eyeClose(raw, n);
       let oL = 1 - cL, oR = 1 - cR;
       const sg1 = smileGate(raw, n);
+      this.autoFace(raw, n, sg1.smile / (faceProf && faceProf.smile ? 0.8 : 1), dt);
       oL += wide * sstep(0.9, 1, oL); oR += wide * sstep(0.9, 1, oR);
       if (!mirror) [oL, oR] = [oR, oL];
       cam = {
@@ -1184,7 +1197,7 @@ class Motion {
       const left = c.end - now, all = Math.min(1, dt / Math.max(left, dt)), fast = Math.min(1, dt / Math.max(left - Math.max(0, c.iv - 0.045), dt));
       for (const k in cam) { const o = c.f[k], g = o ? o[0] + o[1] * LEAD * Math.min(c.iv, 0.16) * (1 - Math.exp(-((o[1] / CAM_CUT[k][2]) ** 2))) : cam[k]; this.tw[k] += (g - this.tw[k]) * (CAM_FAST[k] ? fast : all); }
       cam = this.tw;
-    } else this.tw = null;
+    } else { this.tw = null; this.af.jOn = this.af.pOn = false; this.af.joy = this.af.jT = this.af.pT = 0; }
     this.trackW += ((have ? 1 : 0) - this.trackW) * (1 - Math.exp(-dt / (have ? 0.25 : 0.8)));
     const w = this.trackW, tgt = {};
     for (const k in idle) tgt[k] = have ? idle[k] * (1 - w) + cam[k] * w : idle[k];
@@ -1192,16 +1205,17 @@ class Motion {
     tgt.yaw = YAW_MAX * Math.tanh(tgt.yaw / YAW_MAX);           // 끝에서 딱 막히지 않고 서서히 멈춤
     // 표정: 서서히 바뀌고, 고개·눈은 내 움직임 위에 살짝만 얹음
     p.time = t;
-    for (const k of ['joy', 'pout', 'sad']) { const g = this.face === k ? 1 : 0, v = p[k] + (g - p[k]) * (1 - Math.exp(-dt / (g ? 0.11 : 0.14))); p[k] = Math.abs(v - g) < 0.002 ? g : v; }
+    const au = this.auto && !this.face && !this.puffLock, puffOn = this.puffLock || (au && this.af.pOn);      // 버튼으로 고른 표정이 먼저
+    for (const k of ['joy', 'pout', 'sad']) { const g = this.face === k ? 1 : au && k === 'joy' ? this.af.joy : 0, v = p[k] + (g - p[k]) * (1 - Math.exp(-dt / (g ? 0.11 : 0.14))); p[k] = Math.abs(v - g) < 0.002 ? g : v; }
     if (p.joy + p.pout + p.sad > 0) {
       const { joy, pout, sad } = p, k = 1 - sstep(0.15, 0.7, Math.abs(tgt.yaw));      // 이미 고개를 돌렸으면 덜 얹음
-      tgt.yaw -= 0.2 * pout * k; tgt.head_roll += (-0.03 * joy - 0.05 * pout + 0.03 * sad) * (0.4 + 0.6 * k); tgt.pitch += -0.05 * joy + 0.05 * pout + 0.16 * sad;
+      tgt.yaw -= 0.2 * pout * k; const jh = this.face === 'joy' ? joy : 0; tgt.head_roll += (-0.03 * jh - 0.05 * pout + 0.03 * sad) * (0.4 + 0.6 * k); tgt.pitch += -0.05 * jh + 0.05 * pout + 0.16 * sad;
       tgt.gaze_x = clamp(tgt.gaze_x * (1 - 0.35 * pout) + 0.6 * pout * k, -1, 1); tgt.gaze_y = clamp(tgt.gaze_y - 0.05 * pout + 0.35 * sad, -1, 1);
     }
-    tgt.puff = this.puffLock ? 1 : 0;
-    if (this.puffLock) { tgt.mouth = 0; tgt.m_round = 0; tgt.m_wide = 0; tgt.m_smile = 0; tgt.m_frown = 0; tgt.m_up = 0; tgt.m_press = 0; }
+    tgt.puff = puffOn ? 1 : 0;
+    if (puffOn) { tgt.mouth = 0; tgt.m_round = 0; tgt.m_wide = 0; tgt.m_smile = 0; tgt.m_frown = 0; tgt.m_up = 0; tgt.m_press = 0; }
     // 마이크: 카메라 입과 목소리 입 중 큰 쪽
-    if (this.voice && !this.puffLock) {
+    if (this.voice && !puffOn) {
       const [lv, vr, vw, vp] = this.voice;
       if (vp > tgt.m_press) tgt.m_press = vp;                 // ㅁㅂㅍ: 소리 사이 입술 딱 붙임
       if (lv > tgt.mouth) {
@@ -1243,7 +1257,7 @@ class Motion {
       this.va = (this.va || 0) + (va - (this.va || 0)) * Math.min(1, dt * 25);
       const side = a < 0 ? 'L' : 'R', aa = Math.abs(a), ahead = aa + Math.sign(a) * this.va * 0.05;
       if (p.turnW <= 0) p.turnS = side;
-      this.turnOn = side === p.turnS && (this.turnOn ? ahead > SWITCH_OFF : ahead > SWITCH_ON) && !this.puffLock;
+      this.turnOn = side === p.turnS && (this.turnOn ? ahead > SWITCH_OFF : ahead > SWITCH_ON) && !puffOn;
       p.turnW = clamp(p.turnW + (this.turnOn ? dt : -dt) / 0.42 * (1 + 2.3 * Math.abs(this.va)), 0, 1);      // 천천히 돌리면 천천히 바뀜
       // 바뀌는 동안은 정면 그림과 같은 모양으로 있다가, 다 바뀐 다음에 옆모습으로 서서히 변함 (두 그림이 겹쳐 비쳐 보이지 않게)
       { const m = this.turnOn && p.turnW >= 1 ? sstep(SWITCH, TKEY, aa) : 0, o = p.turnM || 0; p.turnM = o + (m - o) * (1 - Math.exp(-dt / (m < o ? 0.03 : 0.10))); }
@@ -1412,12 +1426,12 @@ function profSmile(raw, f) {
 let faceProf = null;
 try { const j = JSON.parse(localStorage.getItem('faceProf') || 'null'); if (j && j.v === 1) faceProf = j; } catch (e) { /* 저장 못 읽으면 기본값 */ }
 const FC_STEPS = [['😐 무표정으로 정면 보기', '눈 뜨고 입 다물기'], ['😉 한쪽 눈만 감기', '한쪽만 감은 채로 그대로'], ['😉 이번엔 반대쪽 눈만 감기', '그대로 유지'],
-  ['😮 웃지 말고 "아" 벌리기', '크게 벌린 채로 그대로'], ['😊 입 다물고 활짝 웃기', '그대로 유지']];
+  ['😮 웃지 말고 "아" 벌리기', '크게 벌린 채로 그대로'], ['😊 입 다물고 활짝 웃기', '그대로 유지'], ['🐹 볼 빵빵하게 부풀리기', '입 다물고 바람 넣은 채로 그대로']], FN = FC_STEPS.length;
 const faceCal = {
-  on: false, i: 0, t: 0, buf: [], out: [], last: null, tries: 0,
-  start() { this.on = true; this.i = 0; this.t = 0; this.buf = []; this.out = []; this.tries = 0; this.last = null; $('fc').style.display = 'block'; $('bFace').classList.add('on'); this.show(); beep(660); },
+  on: false, i: 0, t: 0, buf: [], out: [], pts: [], last: null, tries: 0,
+  start() { this.on = true; this.i = 0; this.t = 0; this.buf = []; this.out = []; this.pts = []; this.tries = 0; this.last = null; $('fc').style.display = 'block'; $('bFace').classList.add('on'); this.show(); beep(660); },
   stop(msg) { this.on = false; $('fc').style.display = 'none'; $('bFace').classList.remove('on'); if (msg) flash(msg, 5000); },
-  show(note) { $('fcN').textContent = `${this.i + 1} / 5`; $('fcT').textContent = FC_STEPS[this.i][0]; $('fcS').textContent = note || FC_STEPS[this.i][1]; },
+  show(note) { $('fcN').textContent = `${this.i + 1} / ${FN}`; $('fcT').textContent = FC_STEPS[this.i][0]; $('fcS').textContent = note || FC_STEPS[this.i][1]; },
   step(raw, have, dt) {                                       // 1.6초 준비 + 1.4초 재기, 얼굴이 안 보이면 기다림
     if (!this.on) return;
     if (!have || !raw || raw.earL === undefined) { $('fcS').textContent = '얼굴이 안 보여요. 화면을 봐 주세요'; return; }
@@ -1427,7 +1441,8 @@ const faceCal = {
     if (this.t > 1.6 && raw !== this.last) { this.buf.push(raw); this.last = raw; }
     if (this.t < 3.0 || this.buf.length < 5) return;
     const med = {};
-    for (const k of [...EKEYS, ...SKEYS, 'yaw', 'pitch']) { const q = this.buf.map((c) => c[k] || 0).sort((x, y) => x - y); med[k] = q[q.length >> 1]; }
+    for (const k of new Set([...EKEYS, ...SKEYS, ...NKEYS])) { const q = this.buf.map((c) => c[k] || 0).sort((x, y) => x - y); med[k] = q[q.length >> 1]; }
+    const pts = this.buf.map((c) => c.f3).filter(Boolean);
     this.t = 0; this.buf = []; $('fcB').style.width = '0%';
     // 바로 확인: 표정이 거의 안 바뀌었으면 한 번 더
     const o = this.out[0]; let ok = true;
@@ -1435,16 +1450,20 @@ const faceCal = {
     if (this.i === 2 && ok) { const v = eyeVec(med, o), w = eyeVec(this.out[1], o); ok = (v[0] - v[1]) * (w[0] - w[1]) < 0; }
     if (this.i === 3) ok = med.jaw - o.jaw > 0.12 || med.mg - o.mg > 0.03;
     if (this.i === 4) ok = med.smile - o.smile > 0.12 || med.mouthW / o.mouthW > 1.05;
+    if (this.i === 5) { const q = makePuff({ neutral: this.pts[0], puff: pts }); ok = !!q && q.size > 0.45 && q.gap > 0.3; }
     if (!ok && this.tries < 2) { this.tries++; this.show(this.i === 2 ? '아까랑 다른 쪽 눈으로 다시 한 번' : '잘 안 보였어요. 조금 더 크게 다시'); beep(330); return; }
-    this.out.push(med); this.tries = 0; this.i++;
-    if (this.i < 5) { this.show(); beep(660); return; }
+    this.out.push(med); this.pts.push(pts); this.tries = 0; this.i++;
+    if (this.i < FN) { this.show(); beep(660); return; }
     beep(990);
     const f = makeProfile(this.out); f.m3st = this.out[3].stretch - this.out[0].stretch;
-    if (!f.wink && !f.smile) { this.stop('표정 차이가 잘 안 보였어요. 밝은 곳에서 다시 해 주세요'); return; }
+    const [neutral, w1, w2, ah, smile, puff] = this.pts, pf = makePuff({ neutral, w1, w2, ah, smile, puff });
+    if (pf && pf.size > 0.45 && pf.gap > 0.3) f.pf = pf; else f.bad.push('볼 부풀리기');
+    if (!f.wink && !f.smile && !f.pf) { this.stop('표정 차이가 잘 안 보였어요. 밝은 곳에서 다시 해 주세요'); return; }
     faceProf = f;
     try { localStorage.setItem('faceProf', JSON.stringify(f)); } catch (e) { /* 저장 안 돼도 이번엔 적용됨 */ }
-    motion.recalibrate();
-    this.stop(f.bad.length ? `맞춤 완료 (${f.bad.join(', ')}은 차이가 작아서 기본 방식으로)` : '내 얼굴 맞춤 완료');
+    motion.neutral = { ...this.out[0], pf: 0 }; motion.calib = [];      // 처음에 잰 무표정을 그대로 기준으로 (마지막 단계 표정이 섞이지 않게)
+    const miss = f.bad.filter((k) => k !== '볼 부풀리기');
+    this.stop(f.bad.length ? '맞춤 완료 (' + [miss.length ? miss.join(', ') + ' — 차이가 작아서 기본 방식' : '', f.pf ? '' : '볼 부풀리기 — 잘 안 보여서 자동 꺼 둠'].filter(Boolean).join(' · ') + ')' : '내 얼굴 맞춤 완료 — 웃거나 볼을 부풀려 보세요');
   },
 };
 let beepCtx = null;
@@ -1516,6 +1535,7 @@ function features(P, bs) {
   const down = (q) => (-(q[0] - nose[0]) * uy + (q[1] - nose[1]) * ux) / eyeD;
   const cornerY = (down(P[61]) + down(P[291])) / 2, mouthW = d2(P[61], P[291]) / eyeD;
   return {
+    f3: P.Z ? packFace(P, P.Z) : null,                              // 볼 부풀림 알아보기에 쓰는 점들
     yaw, pitch, roll, cx: midx / P.W - 0.5, cy: ((top[1] + chin[1]) / 2) / P.H - 0.5,
     blinkL: eyes[0][3], blinkR: eyes[1][3], earL: eyes[0][1], earR: eyes[1][1], cornerY, mouthW, gx: (eyes[0][2] + eyes[1][2]) / 2,
     gy: ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) / 2 - ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) / 2,
@@ -1544,7 +1564,7 @@ function startWorker() {
   return new Promise((done) => {
     let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
     const tm = setTimeout(() => quit('시간 초과'), 45000);
-    try { w = new Worker(new URL('./tracker.js?v=0102b', import.meta.url)); } catch (e) { quit(e.message); return; }
+    try { w = new Worker(new URL('./tracker.js?v=0102c', import.meta.url)); } catch (e) { quit(e.message); return; }
     w.busy = false; w.oops = 0;
     w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
     w.onmessage = ({ data: d }) => {
@@ -1557,7 +1577,7 @@ function startWorker() {
       else if (d.k === 'hstate') { hands.loading = d.loading; hands.err = d.err; }
       else if (src.kind === 'none' || src.kind === 'demo' || d.now < w.from) return;      // 이미 끈 카메라의 늦은 답
       else if (d.k === 'face') {
-        w.oops = 0; let P = null; if (d.P) { P = []; for (let i = 0; i < d.P.length; i += 2) P.push([d.P[i], d.P[i + 1]]); P.W = d.W; P.H = d.H; }
+        w.oops = 0; let P = null; if (d.P) { P = []; for (let i = 0; i < d.P.length; i += 2) P.push([d.P[i], d.P[i + 1]]); P.W = d.W; P.H = d.H; P.Z = d.Z; }
         gotFace(P, d.bs, now, d.W);
       } else if (d.k === 'hands') { if (hands.on && d.seen) { hands.seen = d.seen; hands.seenT = now; } else hands.seen = null; hands.front = d.front; hands.pts = d.pts; hands.stat = d.stat; }
     };
@@ -1718,7 +1738,7 @@ function detect(now) {
   let res;
   try { res = landmarker.detectForVideo(src.el, now); } catch (e) { setStatus('추적 오류: ' + e.message); return; }
   const L = res.faceLandmarks && res.faceLandmarks[0], bs = {}; let P = null;
-  if (L) { P = L.map((q) => [(1 - q.x) * W, q.y * H]); P.W = W; P.H = H; if (res.faceBlendshapes && res.faceBlendshapes.length) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score; }      // 거울로 뒤집기
+  if (L) { P = L.map((q) => [(1 - q.x) * W, q.y * H]); P.W = W; P.H = H; P.Z = L.map((q) => q.z * W); if (res.faceBlendshapes && res.faceBlendshapes.length) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score; }      // 거울로 뒤집기
   gotFace(P, bs, now, W);
   handTurn = true;
 }
@@ -1800,6 +1820,7 @@ $('bFace').onclick = () => {
   faceCal.start();
 };
 $('bCenter').onclick = () => { motion.recalibrate(); flash('정면 다시 맞춤'); };
+$('bAuto').onclick = () => { motion.auto = !motion.auto; $('bAuto').classList.toggle('on', motion.auto); flash('내 표정 따라 기쁨·볼빵빵 ' + (motion.auto ? '켬' : '끔')); };
 $('bPuff').onclick = () => { motion.puffLock = !motion.puffLock; $('bPuff').classList.toggle('on', motion.puffLock); flash('볼빵빵 ' + (motion.puffLock ? '켬' : '끔')); };
 for (const [id, k, name] of [['bJoy', 'joy', '기쁨'], ['bPout', 'pout', '삐짐'], ['bSad', 'sad', '슬픔']]) $(id).onclick = () => {
   motion.face = motion.face === k ? '' : k;
@@ -1925,7 +1946,7 @@ function micUpdate() {
   motion.voice = [mic.lv, mic.rnd, mic.wid, mic.press];
 }
 $('bMic').onclick = micToggle;
-let flashMsg = '', flashUntil = 0;
+let flashMsg = '', flashUntil = 0, puffHint = false;
 function flash(m, ms = 1500) { flashMsg = m; flashUntil = performance.now() + ms; }
 
 function drawPreview() {
@@ -1981,6 +2002,7 @@ function frame(now) {
     motion.handIn = hands.seen && now - hands.seenT < 300 ? hands.seen : null; motion.handFront = hands.front;
   }
   faceCal.step(src.kind === 'demo' ? null : raw, have, dt);
+  if (!puffHint && have && src.kind === 'camera' && motion.neutral && !faceCal.on) { puffHint = true; if (motion.auto && !(faceProf && faceProf.pf)) flash('🐹 볼빵빵 자동은 🙂 내 얼굴 맞추기를 한 번 하면 켜져요', 6000); }
   micUpdate();
   motion.update(raw, have, now / 1000, t, dt, mirror);
   motion.p.acc = accIdx;
@@ -1992,7 +2014,7 @@ function frame(now) {
 }
 
 // 시험용: 주소 뒤에 ?test=sample / ?test=demo 를 붙이면 바로 시작
-window.__vt = { motion, face, hands, get latest() { return latest; }, get status() { return statusEl.textContent; }, render, R };
+window.__vt = { motion, face, hands, features, faceCal, get prof() { return faceProf; }, set prof(v) { faceProf = v; }, get latest() { return latest; }, get status() { return statusEl.textContent; }, render, R };
 
 (async () => {
   try {

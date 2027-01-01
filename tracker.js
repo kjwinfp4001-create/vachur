@@ -35,10 +35,10 @@ function frame(d) {
   try {
     const res = lm.detectForVideo(bmp, now), L = res.faceLandmarks && res.faceLandmarks[0];
     if (L) {
-      const P = new Float32Array(L.length * 2), bs = {}; for (let i = 0; i < L.length; i++) { P[2 * i] = (1 - L[i].x) * W; P[2 * i + 1] = L[i].y * H; }
+      const P = new Float32Array(L.length * 2), Z = new Float32Array(L.length), bs = {}; for (let i = 0; i < L.length; i++) { P[2 * i] = (1 - L[i].x) * W; P[2 * i + 1] = L[i].y * H; Z[i] = L[i].z * W; }
       if (res.faceBlendshapes && res.faceBlendshapes.length) for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
       if (HT && L.length >= 478) HT.faceBox(box, (i) => [P[2 * i], P[2 * i + 1]], W, now);
-      say('face', { now, W, H, P, bs, ms: performance.now() - t }, [P.buffer]);
+      say('face', { now, W, H, P, Z, bs, ms: performance.now() - t }, [P.buffer, Z.buffer]);
     } else say('face', { now, P: null, ms: performance.now() - t });
   } catch (e) { say('oops', { m: e.message }); }
   if (hands) {
