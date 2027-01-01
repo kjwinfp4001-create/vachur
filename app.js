@@ -1,7 +1,7 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102g';
-import { faceBox, HandTracker } from './handtrack.js?v=0102g';
-import { packFace, makePuff, puffScore } from './puff.js?v=0102g';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102h';
+import { faceBox, HandTracker } from './handtrack.js?v=0102h';
+import { packFace, makePuff, puffScore, genProf, genScore } from './puff.js?v=0102h';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -15,7 +15,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=0102g';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=0102h';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -673,13 +673,13 @@ function warpHead(mesh, name, st, extra, turn, key, offs, rollH) {
       x = PO[0] + mesh.ex[m] + mesh.rx[m] * res; y = PO[1] + mesh.ry[m] * res;
     } else { pr(qx, qy, mesh.z[m]); x = PO[0]; y = PO[1]; }
     if (SM) { strandAt(SM, OF, rollH, m); x += SO[0]; y += SO[1]; }
-    if (extra) { const e = extra(qx, qy); x += e[0]; y += e[1]; }
+    if (extra) { const e = turn ? extra(mesh.bx[m] + mesh.ex[m] + mesh.rx[m] * res, mesh.by[m] + mesh.ry[m] * res) : extra(qx, qy); x += e[0]; y += e[1]; }      // 돌린 그림도 정면 기준 자리로
     const rx = x - px, ry = y - py;
     o[k] = ca * rx - sa * ry + px + tx;
     o[k + 1] = sa * rx + ca * ry + py + ty;
   }
 }
-function cheekAmt(p) { return (p.puff || 0) + 0.62 * (p.pout || 0) * (1 - (p.puff || 0)) * (1 - (p.turnW || 0)) + 0.16 * Math.max(clamp(p.m_smile || 0, 0, 1), clamp(p.m_wide || 0, 0, 1) * clamp(p.mouth * 3, 0, 1)); }
+function cheekAmt(p) { return (p.puff || 0) + 0.62 * (p.pout || 0) * (1 - (p.puff || 0)) + 0.16 * Math.max(clamp(p.m_smile || 0, 0, 1), clamp(p.m_wide || 0, 0, 1) * clamp(p.mouth * 3, 0, 1)); }
 function puffD(qx, qy, puff) {                               // 볼빵빵: 양볼이 바깥으로 부풀음
   if (puff < 0.003) return [0, 0];
   let dx = 0, dy = 0;
@@ -952,7 +952,7 @@ function render(p, t, bg) {
   const headX = (qx, qy) => { const d = puffD(qx, qy, cheekAmt(p)); return [d[0], d[1] + jaw * sstep(682, 733, qy)]; };
   const headM = tw > 0.5 ? R['m_t_head' + sd] : R.m_head, headT = tw > 0.5 ? R.tex['t_head' + sd] : R.tex.head;
   if (fA > 0) warpHead(R.m_head, 'head', st, headX);
-  if (tA > 0) warpHead(R['m_t_head' + sd], 'head', st, (qx, qy) => [0, jaw * sstep(682, 733, qy)], sd);
+  if (tA > 0) warpHead(R['m_t_head' + sd], 'head', st, headX, sd);
   const multiply = (on) => { if (on) gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE); else { gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(uMode, 0); gl.uniform1f(uAlpha, 1); } };
   // 턱이 목에 드리우는 딱 떨어지는 그림자 (목 안에만, 고개를 따라 움직임)
   gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 2, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
@@ -1079,7 +1079,7 @@ class Motion {
     this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
     this.puffLock = false;                                   // 볼빵빵 고정
     this.face = '';                                          // 고른 표정: '' | 'joy' | 'pout' | 'sad'
-    this.auto = true; this.af = { joy: 0, jOn: false, jT: 0, pOn: false, pT: 0, pf: 0, raw: null };      // 내 표정 따라 기쁨·볼빵빵
+    this.auto = true; this.af = { joy: 0, jOn: false, jT: 0, pOn: false, pT: 0, pf: 0, g: 0, b: 0, gb: 0, raw: null, rt: 0 };      // 내 표정 따라 기쁨·볼빵빵
     this.eyeV = { eye_L: 0, eye_R: 0 }; this.hl = [0, 0, 0, 0];
     this.voice = null;                                       // [크기, 오, 이] 마이크
     this.sp = null;                                          // 가닥마다 스프링
@@ -1103,13 +1103,33 @@ class Motion {
     for (const i of [0, 1]) n.T[i] += (c.g.T[i] + c.v[i] * ld - n.T[i]) * k; n.size += (c.g.size - n.size) * k; mixPose(n.pose, c.g.pose, k);
     return n;
   }
-  recalibrate() { this.neutral = null; this.calib = []; }
+  recalibrate() { this.neutral = null; this.calib = []; this.skip = 0; }
+  // 볼 부풂 점수의 0점 (pts: 무표정 때 얼굴 점들)
+  setPuffBase(pts) {
+    const a = this.af; a.b = a.gb = 0; this.gen = pts.length > 3 ? genProf(pts) : null;
+    if (this.gen && faceProf && faceProf.pf) a.b = clamp(pts.map((f) => puffScore(f, faceProf.pf)).sort((x, y) => x - y)[pts.length >> 1], -2, 0.6);
+  }
   // 내 표정 → 기쁨·볼빵빵. 잠깐 스치는 표정·말하는 입에는 안 켜지게, 조금 이어질 때만 켜고 끄는 선은 더 낮게
-  autoFace(raw, n, smile, dt) {
+  autoFace(raw, n, smile, dt, now) {
     const a = this.af, hold = (on, up, down, tUp, tDown, key) => { a[key] = (on ? down : up) ? a[key] + dt : 0; return a[key] >= (on ? tDown : tUp) ? (a[key] = 0, !on) : on; };
-    if (raw !== a.raw) { a.raw = raw; a.pf = raw.f3 && faceProf && faceProf.pf ? puffScore(raw.f3, faceProf.pf) - (n.pf || 0) : 0; }
-    const shut = (raw.jaw || 0) < 0.25 && (raw.mg || 0) < 0.05 && Math.abs(raw.yaw - n.yaw) < 0.4;
-    a.pOn = hold(a.pOn, a.pf > 0.55 && shut, a.pf < 0.36 || !shut, 0.18, 0.1, 'pT');
+    const turn = Math.abs(raw.yaw - n.yaw), my = faceProf && faceProf.pf;
+    if (raw !== a.raw) {
+      const gap = clamp(now - a.rt, 0, 0.2); a.raw = raw; a.rt = now; a.pf = a.g = 0;
+      if (raw.f3) {
+        if (my) a.pf = puffScore(raw.f3, my) - a.b;
+        if (this.gen) a.g = genScore(raw, this.gen, a.gb);
+        // 폰을 움직이거나 자세가 바뀌면 0점이 조금씩 밀림 → 편한 얼굴일 때 천천히 따라감 (볼을 부풀리는 쪽으로는 더 느리게)
+        if (!a.pOn && turn < 0.2 && (raw.jaw || 0) < 0.12 && raw.smile < 0.25 && raw.pucker < 0.25 && raw.rollU < 0.2 && raw.funnel < 0.1) {
+          const go = (d) => (d > 0.35 ? 0 : d * (1 - Math.exp(-gap / (d < 0 ? 1.5 : 6))));
+          if (my) a.b = clamp(a.b + go(a.pf), -2, 0.6);
+          if (this.gen) a.gb = clamp(a.gb + go(puffScore(raw.f3, this.gen) - a.gb), -1, 0.3);
+        }
+      }
+    }
+    // 켜기: 내 얼굴로 잰 기준이 먼저, 안 쟀으면 기본 기준. 끄기: 입을 벌리거나 볼이 꺼졌을 때. 고개를 돌리면 점수가 흔들려서 웬만하면 그대로 둠
+    const shut = (raw.jaw || 0) < 0.25 && (raw.mg || 0) < 0.05, side = turn > 0.22;
+    const up = my ? a.pf > 0.55 || a.g > 0.8 : a.g > 0.56, low = side ? a.pf < 0.1 && a.g < 0.12 : a.pf < 0.36 && a.g < (my ? 0.5 : 0.32);
+    a.pOn = hold(a.pOn, up && shut && turn < 0.6, low || !shut, (my && a.pf > 0.55 ? 0.18 : 0.35) + (side ? 0.15 : 0), shut ? (side ? 0.9 : 0.15) : 0.1, 'pT');
     a.jOn = hold(a.jOn, smile > 0.5, smile < 0.3, 0.2, 0.15, 'jT');
     a.joy = a.jOn && !a.pOn ? sstep(0.25, 0.7, smile) : 0;
   }
@@ -1155,11 +1175,13 @@ class Motion {
     let cam = null;
     if (have) {
       if (!this.neutral) {
-        this.calib.push(raw);
-        if (this.calib.length >= 20) {
+        // 표정을 짓고 있는 순간은 기준으로 안 삼음 (3초쯤 계속 그러면 그냥 씀)
+        const plain = (raw.jaw || 0) < 0.25 && (raw.smile || 0) < 0.5 && (raw.pucker || 0) < 0.45 && (raw.rollU || 0) < 0.4;
+        if (raw !== this.lastCal) { this.lastCal = raw; if (plain || (this.skip = (this.skip || 0) + 1) > 60) this.calib.push(raw); }
+        if (this.calib.length >= 12) {
           this.neutral = {};
           for (const k of NKEYS) { const a = this.calib.map((c) => c[k]).sort((x, y) => x - y); this.neutral[k] = a[a.length >> 1]; }
-          if (faceProf && faceProf.pf && this.calib.every((c) => c.f3)) { const a = this.calib.map((c) => puffScore(c.f3, faceProf.pf)).sort((x, y) => x - y)[10]; this.neutral.pf = Math.abs(a) < 0.35 ? a : 0; }
+          this.setPuffBase(this.calib.map((c) => c.f3).filter(Boolean));
         }
       }
       const n = this.neutral || raw;
@@ -1167,7 +1189,7 @@ class Motion {
       const { cL, cR, wink } = eyeClose(raw, n);
       let oL = 1 - cL, oR = 1 - cR;
       const sg1 = smileGate(raw, n);
-      this.autoFace(raw, n, sg1.smile / (faceProf && faceProf.smile ? 0.8 : 1), dt);
+      this.autoFace(raw, n, sg1.smile / (faceProf && faceProf.smile ? 0.8 : 1), dt, now);
       oL += wide * sstep(0.9, 1, oL); oR += wide * sstep(0.9, 1, oR);
       if (!mirror) [oL, oR] = [oR, oL];
       cam = {
@@ -1210,7 +1232,7 @@ class Motion {
     tgt.yaw = YAW_MAX * Math.tanh(tgt.yaw / YAW_MAX);           // 끝에서 딱 막히지 않고 서서히 멈춤
     // 표정: 서서히 바뀌고, 고개·눈은 내 움직임 위에 살짝만 얹음
     p.time = t;
-    const au = this.auto && !this.face && !this.puffLock, puffOn = this.puffLock || (au && this.af.pOn);      // 버튼으로 고른 표정이 먼저
+    const puffOn = this.puffLock || (this.auto && this.af.pOn), au = this.auto && !this.face && !puffOn;      // 볼빵빵은 어느 표정에서나, 기쁨은 고른 표정이 없을 때만
     for (const k of ['joy', 'pout', 'sad']) { const g = this.face === k ? 1 : au && k === 'joy' ? this.af.joy : 0, v = p[k] + (g - p[k]) * (1 - Math.exp(-dt / (g ? 0.11 : 0.14))); p[k] = Math.abs(v - g) < 0.002 ? g : v; }
     if (p.joy + p.pout + p.sad > 0) {
       const { joy, pout, sad } = p, k = 1 - sstep(0.15, 0.7, Math.abs(tgt.yaw));      // 이미 고개를 돌렸으면 덜 얹음
@@ -1262,7 +1284,7 @@ class Motion {
       this.va = (this.va || 0) + (va - (this.va || 0)) * Math.min(1, dt * 25);
       const side = a < 0 ? 'L' : 'R', aa = Math.abs(a), ahead = aa + Math.sign(a) * this.va * 0.05;
       if (p.turnW <= 0) p.turnS = side;
-      this.turnOn = side === p.turnS && (this.turnOn ? ahead > SWITCH_OFF : ahead > SWITCH_ON) && !puffOn;
+      this.turnOn = side === p.turnS && (this.turnOn ? ahead > SWITCH_OFF : ahead > SWITCH_ON);
       p.turnW = clamp(p.turnW + (this.turnOn ? dt : -dt) / 0.42 * (1 + 2.3 * Math.abs(this.va)), 0, 1);      // 천천히 돌리면 천천히 바뀜
       // 바뀌는 동안은 정면 그림과 같은 모양으로 있다가, 다 바뀐 다음에 옆모습으로 서서히 변함 (두 그림이 겹쳐 비쳐 보이지 않게)
       { const m = this.turnOn && p.turnW >= 1 ? sstep(SWITCH, TKEY, aa) : 0, o = p.turnM || 0; p.turnM = o + (m - o) * (1 - Math.exp(-dt / (m < o ? 0.03 : 0.10))); }
@@ -1462,13 +1484,13 @@ const faceCal = {
     beep(990);
     const f = makeProfile(this.out); f.m3st = this.out[3].stretch - this.out[0].stretch;
     const [neutral, w1, w2, ah, smile, puff] = this.pts, pf = makePuff({ neutral, w1, w2, ah, smile, puff });
-    if (pf && pf.size > 0.45 && pf.gap > 0.3) f.pf = pf; else f.bad.push('볼 부풀리기');
+    if (pf && pf.size > 0.45 && pf.gap > 0.3) f.pf = pf; else { if (faceProf && faceProf.pf) f.pf = faceProf.pf; f.bad.push('볼 부풀리기'); }      // 이번에 잘 안 보였으면 전에 잰 값을 그대로 둠
     if (!f.wink && !f.smile && !f.pf) { this.stop('표정 차이가 잘 안 보였어요. 밝은 곳에서 다시 해 주세요'); return; }
     faceProf = f;
     try { localStorage.setItem('faceProf', JSON.stringify(f)); } catch (e) { /* 저장 안 돼도 이번엔 적용됨 */ }
-    motion.neutral = { ...this.out[0], pf: 0 }; motion.calib = [];      // 처음에 잰 무표정을 그대로 기준으로 (마지막 단계 표정이 섞이지 않게)
+    motion.neutral = { ...this.out[0] }; motion.calib = []; motion.setPuffBase(this.pts[0]);      // 처음에 잰 무표정을 그대로 기준으로 (마지막 단계 표정이 섞이지 않게)
     const miss = f.bad.filter((k) => k !== '볼 부풀리기');
-    this.stop(f.bad.length ? '맞춤 완료 (' + [miss.length ? miss.join(', ') + ' — 차이가 작아서 기본 방식' : '', f.pf ? '' : '볼 부풀리기 — 잘 안 보여서 자동 꺼 둠'].filter(Boolean).join(' · ') + ')' : '내 얼굴 맞춤 완료 — 웃거나 볼을 부풀려 보세요');
+    this.stop(f.bad.length ? '맞춤 완료 (' + [miss.length ? miss.join(', ') + ' — 차이가 작아서 기본 방식' : '', f.bad.includes('볼 부풀리기') ? '볼 부풀리기 — 잘 안 보여서 ' + (f.pf ? '전에 맞춘 값' : '기본 방식') : ''].filter(Boolean).join(' · ') + ')' : '내 얼굴 맞춤 완료 — 웃거나 볼을 부풀려 보세요');
   },
 };
 let beepCtx = null;
@@ -1546,7 +1568,7 @@ function features(P, bs) {
     gy: ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) / 2 - ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) / 2,
     jaw: bs.jawOpen || 0, mg: d2(P[13], P[14]) / Math.max(d2(P[10], P[152]), 1),
     smile: ((bs.mouthSmileLeft || 0) + (bs.mouthSmileRight || 0)) / 2,
-    funnel: bs.mouthFunnel || 0, pucker: bs.mouthPucker || 0,
+    funnel: bs.mouthFunnel || 0, pucker: bs.mouthPucker || 0, rollU: bs.mouthRollUpper || 0,
     stretch: ((bs.mouthStretchLeft || 0) + (bs.mouthStretchRight || 0)) / 2,
     frown: ((bs.mouthFrownLeft || 0) + (bs.mouthFrownRight || 0)) / 2,
     mx: (bs.mouthRight || 0) - (bs.mouthLeft || 0),                  // 입이 오른쪽(+)·왼쪽(-)으로 치우침
@@ -1569,7 +1591,7 @@ function startWorker() {
   return new Promise((done) => {
     let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
     const tm = setTimeout(() => quit('시간 초과'), 45000);
-    try { w = new Worker(new URL('./tracker.js?v=0102g', import.meta.url)); } catch (e) { quit(e.message); return; }
+    try { w = new Worker(new URL('./tracker.js?v=0102h', import.meta.url)); } catch (e) { quit(e.message); return; }
     w.busy = false; w.oops = 0;
     w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
     w.onmessage = ({ data: d }) => {
@@ -2007,7 +2029,7 @@ function frame(now) {
     motion.handIn = hands.seen && now - hands.seenT < 300 ? hands.seen : null; motion.handFront = hands.front;
   }
   faceCal.step(src.kind === 'demo' ? null : raw, have, dt);
-  if (!puffHint && have && src.kind === 'camera' && motion.neutral && !faceCal.on) { puffHint = true; if (motion.auto && !(faceProf && faceProf.pf)) flash('🐹 볼빵빵 자동은 🙂 내 얼굴 맞추기를 한 번 하면 켜져요', 6000); }
+  if (!puffHint && have && src.kind === 'camera' && motion.neutral && !faceCal.on) { puffHint = true; if (motion.auto && !(faceProf && faceProf.pf)) flash('🐹 볼을 부풀리면 따라 해요. 잘 안 되면 🙂 내 얼굴 맞추기', 6000); }
   micUpdate();
   motion.update(raw, have, now / 1000, t, dt, mirror);
   motion.p.acc = accIdx;
