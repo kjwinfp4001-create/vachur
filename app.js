@@ -1,7 +1,7 @@
 // 52Hz 버츄얼 시험판 (웹) — exe 와 같은 리깅을 WebGL 로 그림
-import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102h';
-import { faceBox, HandTracker } from './handtrack.js?v=0102h';
-import { packFace, makePuff, puffScore, genProf, genScore } from './puff.js?v=0102h';
+import { HEART, loadHand, renderHand, pasteHand, makePose, orient, spinZ, facing, mixPose, filterPose, copyPose } from './hand.js?v=0102i';
+import { faceBox, HandTracker } from './handtrack.js?v=0102i';
+import { packFace, makePuff, puffScore, genProf, genScore, lipAmt } from './puff.js?v=0102i';
 let CX0 = 100, CY0 = 40;
 const CW = 824, CH = 984;                                     // 화면 비율
 let VW = CW, VH = CH;                                         // 지금 보이는 넓이 (게임패드를 들면 팔이 보이게 뒤로 물러남)
@@ -15,7 +15,7 @@ const PAD = { art: 0.95, y: 1383 };                           // 패드 그림 �
 let showPad = false;
 const FX0 = 296, FY0 = 430, FW = 432, FH = 320;
 const NECK_BASE = [512, 790], NECK_TOP = [512, 722], NECK_LEN = 85;    // 목 아래·위 관절
-const AV = '?v=0102h';                    // 그림 판 번호 (바꾸면 새로 받음)
+const AV = '?v=0102i';                    // 그림 판 번호 (바꾸면 새로 받음)
 const SHOW_BACKHAIR = true;              // 뒷머리·밑머리 레이어 (몸·목 뒤에 그림)
 // 몸통: 고개를 따라 조금 늦게 돌고 기울고, 팔은 어깨에 매달려 흔들림
 const B3 = { yaw: 0.36, z: 92, hipY: 1400, dist: 2600 };      // 몸을 최대로 돌릴 때 각도, 가슴 두께, 허리 관절 높이
@@ -1079,7 +1079,7 @@ class Motion {
     this.birdNext = 3; this.birdT = -1; this.birdHops = 0; this.birdDir = 1; this.trackW = 0;
     this.puffLock = false;                                   // 볼빵빵 고정
     this.face = '';                                          // 고른 표정: '' | 'joy' | 'pout' | 'sad'
-    this.auto = true; this.af = { joy: 0, jOn: false, jT: 0, pOn: false, pT: 0, pf: 0, g: 0, b: 0, gb: 0, raw: null, rt: 0 };      // 내 표정 따라 기쁨·볼빵빵
+    this.auto = true; this.af = { joy: 0, jOn: false, jT: 0, pOn: false, pT: 0, pf: 0, g: 0, P: 0, raw: null, h: [], rest: null, on: 0 };      // 내 표정 따라 기쁨·볼빵빵
     this.eyeV = { eye_L: 0, eye_R: 0 }; this.hl = [0, 0, 0, 0];
     this.voice = null;                                       // [크기, 오, 이] 마이크
     this.sp = null;                                          // 가닥마다 스프링
@@ -1104,32 +1104,39 @@ class Motion {
     return n;
   }
   recalibrate() { this.neutral = null; this.calib = []; this.skip = 0; }
-  // 볼 부풂 점수의 0점 (pts: 무표정 때 얼굴 점들)
-  setPuffBase(pts) {
-    const a = this.af; a.b = a.gb = 0; this.gen = pts.length > 3 ? genProf(pts) : null;
-    if (this.gen && faceProf && faceProf.pf) a.b = clamp(pts.map((f) => puffScore(f, faceProf.pf)).sort((x, y) => x - y)[pts.length >> 1], -2, 0.6);
+  // 볼 부풂 기본 기준 만들기 (pts: 무표정 때 얼굴 점들)
+  setPuffBase(pts) { const a = this.af; this.gen = pts.length > 3 ? genProf(pts) : null; a.h = []; a.rest = null; a.pOn = false; a.pT = a.on = 0; }
+  // 평소 얼굴: 최근 12초 동안 입 다물고 편히 있던 때의 점수. 가만히 있는 얼굴은 점수가 어떻든 '안 부푼 얼굴'로 봄
+  puffRest(now, raw, P, S, l, turn) {
+    const a = this.af, h = a.h, last = h[h.length - 1];
+    if (last && raw.sz && turn < 0.2 && Math.abs(raw.sz / a.rest0 - 1) > 0.14) { h.length = 0; a.rest = null; }            // 폰을 확 당기거나 밀면 새로 봄
+    if (h.length && now - h[h.length - 1].t < 0.1) return;
+    if (!h.length) a.rest0 = raw.sz || 1;
+    h.push({ t: now, P, S, l }); while (h[0].t < now - 12) h.shift();
+    if (h.length < 9) return;
+    const at = (f, q) => { const v = h.map(f).sort((x, y) => x - y); return v[Math.floor((v.length - 1) * q)]; }, c = (o) => o.S + 0.5 * o.l;
+    a.rest = { P: at((o) => o.P, 0.4), S: at((o) => o.S, 0.4), l: at((o) => o.l, 0.4), sp: clamp(at(c, 0.75) - at(c, 0.25) - 0.15, 0, 0.25) };
+    a.rest0 += (raw.sz - a.rest0) * 0.1 || 0;
+    { const v = h.filter((o) => o.t > now - 2.5).map((o) => o.P).sort((x, y) => x - y); if (v.length > 12) a.rest.P = Math.min(a.rest.P, v[Math.floor(v.length * 0.6)]); }      // 내 기준 점수가 내려앉으면 빨리 따라감
   }
   // 내 표정 → 기쁨·볼빵빵. 잠깐 스치는 표정·말하는 입에는 안 켜지게, 조금 이어질 때만 켜고 끄는 선은 더 낮게
   autoFace(raw, n, smile, dt, now) {
     const a = this.af, hold = (on, up, down, tUp, tDown, key) => { a[key] = (on ? down : up) ? a[key] + dt : 0; return a[key] >= (on ? tDown : tUp) ? (a[key] = 0, !on) : on; };
     const turn = Math.abs(raw.yaw - n.yaw), my = faceProf && faceProf.pf;
     if (raw !== a.raw) {
-      const gap = clamp(now - a.rt, 0, 0.2); a.raw = raw; a.rt = now; a.pf = a.g = 0;
-      if (raw.f3) {
-        if (my) a.pf = puffScore(raw.f3, my) - a.b;
-        if (this.gen) a.g = genScore(raw, this.gen, a.gb);
-        // 폰을 움직이거나 자세가 바뀌면 0점이 조금씩 밀림 → 편한 얼굴일 때 천천히 따라감 (볼을 부풀리는 쪽으로는 더 느리게)
-        if (!a.pOn && turn < 0.2 && (raw.jaw || 0) < 0.12 && raw.smile < 0.25 && raw.pucker < 0.25 && raw.rollU < 0.2 && raw.funnel < 0.1) {
-          const go = (d) => (d > 0.35 ? 0 : d * (1 - Math.exp(-gap / (d < 0 ? 1.5 : 6))));
-          if (my) a.b = clamp(a.b + go(a.pf), -2, 0.6);
-          if (this.gen) a.gb = clamp(a.gb + go(puffScore(raw.f3, this.gen) - a.gb), -1, 0.3);
-        }
+      a.raw = raw; a.pf = a.g = a.P = 0;
+      if (raw.f3 && this.gen) {
+        const P = my ? puffScore(raw.f3, my) : 0, S = puffScore(raw.f3, this.gen), l = lipAmt(raw);
+        if (!a.pOn && turn < 0.35 && (raw.jaw || 0) < 0.12 && (raw.smile || 0) < 0.3 && (raw.funnel || 0) < 0.15) this.puffRest(now, raw, P, S, l, turn);
+        const o = a.rest; if (o) { a.P = P; a.pf = P - o.P; a.g = genScore(raw, S - o.S, l - o.l) - o.sp; }
       }
     }
-    // 켜기: 내 얼굴로 잰 기준이 먼저, 안 쟀으면 기본 기준. 끄기: 입을 벌리거나 볼이 꺼졌을 때. 고개를 돌리면 점수가 흔들려서 웬만하면 그대로 둠
+    // 켜기: 평소보다 확 부풀었을 때만 (내 얼굴로 잰 기준이 있으면 그 기준으로도 부푼 얼굴이어야 함). 끄기: 입을 벌리거나 볼이 꺼졌을 때
     const shut = (raw.jaw || 0) < 0.25 && (raw.mg || 0) < 0.05, side = turn > 0.22;
-    const up = my ? a.pf > 0.55 || a.g > 0.8 : a.g > 0.56, low = side ? a.pf < 0.1 && a.g < 0.12 : a.pf < 0.36 && a.g < (my ? 0.5 : 0.32);
+    const up = my ? (a.P > 0.25 || a.g > 0.5) && (a.pf > 0.55 || a.g > 0.8) : a.g > 0.56, low = side ? a.pf < 0.1 && a.g < 0.12 : a.pf < 0.36 && a.g < (my ? 0.5 : 0.32);
     a.pOn = hold(a.pOn, up && shut && turn < 0.6, low || !shut, (my && a.pf > 0.55 ? 0.18 : 0.35) + (side ? 0.15 : 0), shut ? (side ? 0.9 : 0.15) : 0.1, 'pT');
+    a.on = a.pOn ? a.on + dt : 0;
+    if (a.on > (a.P > 0.5 ? 30 : 12)) { a.pOn = false; a.on = a.pT = 0; a.h = []; a.rest = null; }      // 너무 오래 켜져 있으면 잘못 본 것: 지금 얼굴을 평소 얼굴로
     a.jOn = hold(a.jOn, smile > 0.5, smile < 0.3, 0.2, 0.15, 'jT');
     a.joy = a.jOn && !a.pOn ? sstep(0.25, 0.7, smile) : 0;
   }
@@ -1175,9 +1182,9 @@ class Motion {
     let cam = null;
     if (have) {
       if (!this.neutral) {
-        // 표정을 짓고 있는 순간은 기준으로 안 삼음 (3초쯤 계속 그러면 그냥 씀)
+        // 표정을 짓고 있는 순간은 기준으로 안 삼음 (계속 그러면 그게 평소 얼굴)
         const plain = (raw.jaw || 0) < 0.25 && (raw.smile || 0) < 0.5 && (raw.pucker || 0) < 0.45 && (raw.rollU || 0) < 0.4;
-        if (raw !== this.lastCal) { this.lastCal = raw; if (plain || (this.skip = (this.skip || 0) + 1) > 60) this.calib.push(raw); }
+        if (raw !== this.lastCal) { this.lastCal = raw; if (plain || (this.skip = (this.skip || 0) + 1) > 25) this.calib.push(raw); }
         if (this.calib.length >= 12) {
           this.neutral = {};
           for (const k of NKEYS) { const a = this.calib.map((c) => c[k]).sort((x, y) => x - y); this.neutral[k] = a[a.length >> 1]; }
@@ -1562,7 +1569,7 @@ function features(P, bs) {
   const down = (q) => (-(q[0] - nose[0]) * uy + (q[1] - nose[1]) * ux) / eyeD;
   const cornerY = (down(P[61]) + down(P[291])) / 2, mouthW = d2(P[61], P[291]) / eyeD;
   return {
-    f3: P.Z ? packFace(P, P.Z) : null,                              // 볼 부풀림 알아보기에 쓰는 점들
+    f3: P.Z ? packFace(P, P.Z) : null, sz: eyeD / P.W,                              // 볼 부풀림 알아보기에 쓰는 점들
     yaw, pitch, roll, cx: midx / P.W - 0.5, cy: ((top[1] + chin[1]) / 2) / P.H - 0.5,
     blinkL: eyes[0][3], blinkR: eyes[1][3], earL: eyes[0][1], earR: eyes[1][1], cornerY, mouthW, gx: (eyes[0][2] + eyes[1][2]) / 2,
     gy: ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) / 2 - ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) / 2,
@@ -1591,7 +1598,7 @@ function startWorker() {
   return new Promise((done) => {
     let w = null, over = false; const quit = (m) => { if (over) return; over = true; clearTimeout(tm); if (m) console.warn('일꾼 못 씀: ' + m); try { w && w.terminate(); } catch (_) {} wk = false; delete hands.load; delete hands.fetch; done(false); };
     const tm = setTimeout(() => quit('시간 초과'), 45000);
-    try { w = new Worker(new URL('./tracker.js?v=0102h', import.meta.url)); } catch (e) { quit(e.message); return; }
+    try { w = new Worker(new URL('./tracker.js?v=0102i', import.meta.url)); } catch (e) { quit(e.message); return; }
     w.busy = false; w.oops = 0;
     w.onerror = (e) => { if (!over) quit(e.message || '오류'); else dropWorker(); };
     w.onmessage = ({ data: d }) => {
